@@ -635,10 +635,16 @@ async function loadAdminStudents() {
     tbody.replaceChildren();
     students.forEach((student) => {
       const row = make("tr");
-      [student.name, student.phone, student.grade || "—", student.orderCount, student.activeOrders].forEach((value) => row.append(make("td", String(value))));
+      [["O'quvchi", student.name], ["Telefon", student.phone], ["Sinf", student.grade || "—"], ["Buyurtmalar", student.orderCount], ["Faol", student.activeOrders]]
+        .forEach(([label, value]) => row.append(makeTableCell(label, String(value))));
       tbody.append(row);
     });
   } catch (error) { toast(error.message, true); }
+}
+function makeTableCell(label, value) {
+  const cell = make("td", value);
+  cell.dataset.label = label;
+  return cell;
 }
 function renderAdmin() {
   if (!$("#orderRows")) return;
@@ -651,11 +657,13 @@ function renderAdmin() {
     const tr = make("tr");
     const due = new Date(order.returnBy || order.at + order.days * 864e5);
     const late = order.status !== "returned" && due.getTime() < Date.now();
-    [order.name, order.phone, order.title, `${order.days} kun`, formatDate(order.at), formatDate(due)].forEach((value) => tr.append(make("td", value)));
-    const status = make("td");
+    [["O'quvchi", order.name], ["Telefon", order.phone], ["Kitob", order.title], ["Muddat", `${order.days} kun`], ["Buyurtma", formatDate(order.at)], ["Qaytarish", formatDate(due)]]
+      .forEach(([label, value]) => tr.append(makeTableCell(label, value)));
+    const status = makeTableCell("Holat", "");
     status.append(make("span", t(late ? "overdue" : order.status === "returned" ? "statusReturned" : order.status === "taken" ? "statusTaken" : "statusNew", late ? { days: String(Math.ceil((Date.now() - due.getTime()) / 864e5)) } : {}), `status-badge${late ? " overdue" : order.status === "returned" ? " returned" : " taken"}`));
     tr.append(status);
-    const actions = make("td");
+    const actions = makeTableCell("Amallar", "");
+    actions.dataset.actions = "true";
     if (order.status !== "returned") {
       const nextStatus = order.status === "new" ? "taken" : "returned";
       const returned = make("button", t(nextStatus === "taken" ? "takeBook" : "markReturned"), "table-action return");
@@ -689,14 +697,10 @@ function renderAdmin() {
   catalog.replaceChildren();
   state.books.forEach((book) => {
     const row = make("tr");
-    row.append(
-      make("td", book.title),
-      make("td", book.author || ""),
-      make("td", book.category || ""),
-      make("td", `${book.available}/${book.copies}`),
-      make("td", `${safeMediaUrl(book.coverUrl) ? "▧ " : ""}${safeMediaUrl(book.audioUrl) ? "♫" : ""}`),
-    );
-    const action = make("td");
+    [["Kitob", book.title], ["Muallif", book.author || ""], ["Kategoriya", book.category || ""], ["Nusxalar", `${book.available}/${book.copies}`], ["Media", `${safeMediaUrl(book.coverUrl) ? "▧ Muqova " : ""}${safeMediaUrl(book.audioUrl) ? "♫ Audio" : ""}`]]
+      .forEach(([label, value]) => row.append(makeTableCell(label, value)));
+    const action = makeTableCell("Amallar", "");
+    action.dataset.actions = "true";
     const edit = make("button", "Tahrirlash", "table-action");
     edit.type = "button";
     edit.onclick = () => openEditBook(book);
