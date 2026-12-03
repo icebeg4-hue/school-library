@@ -88,7 +88,7 @@ available for development.
    command; Vercel serves `public/` assets through its CDN and runs `server.js`
    as the Express function.
 2. From the Vercel Marketplace, connect a Neon PostgreSQL database to the
-   project. Ensure `POSTGRES_URL` or `DATABASE_URL` is present in the
+   project. Ensure `SUPABASE_DB_URL`, `POSTGRES_URL`, or `DATABASE_URL` is present in the
    Production environment. Tables and indexes are initialized automatically
    on the first API request.
 3. Create a **public** Vercel Blob store and connect it to the project. Enable

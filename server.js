@@ -524,7 +524,7 @@ app.use((error, req, res, next) => {
   if (error.code === "DATABASE_NOT_CONFIGURED") {
     return res.status(503).json({
       error: "Database is not connected",
-      setup: "Set POSTGRES_URL or DATABASE_URL in Vercel Project Settings > Environment Variables",
+      setup: "Set SUPABASE_DB_URL or POSTGRES_URL in Vercel Project Settings > Environment Variables",
     });
   }
   const status = error instanceof multer.MulterError ? 400 : (error.status || 400);

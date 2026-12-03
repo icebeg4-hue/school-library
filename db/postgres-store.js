@@ -5,7 +5,8 @@ const connectionString =
   process.env.POSTGRES_PRISMA_URL ||
   process.env.DATABASE_URL ||
   process.env.DATABASE_URL_UNPOOLED ||
-  process.env.POSTGRES_URL_NON_POOLING;
+  process.env.POSTGRES_URL_NON_POOLING ||
+  process.env.SUPABASE_DB_URL;
 const pool = new Pool({ connectionString, max: 3, connectionTimeoutMillis: 10000 });
 
 const schema = `
