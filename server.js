@@ -292,6 +292,7 @@ app.get("/api/app/availability", asyncRoute(async (req, res) => {
     size,
     version: APP_VERSION,
     mediaStorage: IS_VERCEL && USE_BLOB_STORAGE ? "vercel-blob" : "local",
+    databaseConfigured: store.configured !== false,
   });
 }));
 app.post("/api/blob-upload", asyncRoute(async (req, res) => {
@@ -520,6 +521,12 @@ app.delete("/api/books/:id", requireAdmin, asyncRoute(async (req, res) => {
 app.use("/api", (req, res) => res.status(404).json({ error: "API route not found" }));
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
+  if (error.code === "DATABASE_NOT_CONFIGURED") {
+    return res.status(503).json({
+      error: "Database is not connected",
+      setup: "Set POSTGRES_URL or DATABASE_URL in Vercel Project Settings > Environment Variables",
+    });
+  }
   const status = error instanceof multer.MulterError ? 400 : (error.status || 400);
   removeUploadedFiles(req.files).then(() => {
     res.status(status).json({ error: error.message || "Request failed" });

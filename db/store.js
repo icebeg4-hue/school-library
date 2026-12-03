@@ -1,5 +1,47 @@
-if (process.env.POSTGRES_URL || process.env.DATABASE_URL || process.env.VERCEL) {
+const postgresUrl =
+  process.env.POSTGRES_URL ||
+  process.env.POSTGRES_PRISMA_URL ||
+  process.env.DATABASE_URL ||
+  process.env.DATABASE_URL_UNPOOLED ||
+  process.env.POSTGRES_URL_NON_POOLING;
+
+if (postgresUrl) {
   module.exports = require("./postgres-store");
+} else if (process.env.VERCEL) {
+  const error = () => {
+    const setupError = new Error("Set POSTGRES_URL or DATABASE_URL in Vercel to connect the library database");
+    setupError.code = "DATABASE_NOT_CONFIGURED";
+    setupError.status = 503;
+    return setupError;
+  };
+  const reject = async () => { throw error(); };
+  module.exports = {
+    configured: false,
+    init: reject,
+    userByPhone: reject,
+    userById: reject,
+    createUser: reject,
+    listBooks: reject,
+    allBooks: reject,
+    categories: reject,
+    getBook: reject,
+    createBook: reject,
+    updateBook: reject,
+    deleteBook: reject,
+    createOrder: reject,
+    getOrder: reject,
+    listOrders: reject,
+    ordersForUser: reject,
+    updateOrderStatus: reject,
+    deleteOrder: reject,
+    listStudents: reject,
+    dashboardStats: reject,
+    saveSession: reject,
+    getSession: reject,
+    deleteSession: reject,
+    removeExpiredSessions: reject,
+    close: () => {},
+  };
 } else {
 const Database = require("better-sqlite3");
 const fs = require("fs");
