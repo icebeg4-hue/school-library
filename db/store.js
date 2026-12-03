@@ -1,0 +1,280 @@
+const Database = require("better-sqlite3");
+const fs = require("fs");
+const path = require("path");
+
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "..", "data");
+const DB_FILE = process.env.DB_FILE || path.join(DATA_DIR, "library.sqlite");
+const LEGACY_FILE = path.join(DATA_DIR, "db.json");
+fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
+
+const db = new Database(DB_FILE);
+db.pragma("journal_mode = WAL");
+db.pragma("foreign_keys = ON");
+db.pragma("busy_timeout = 5000");
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS schema_migrations (
+    name TEXT PRIMARY KEY,
+    applied_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    phone TEXT NOT NULL UNIQUE,
+    grade TEXT NOT NULL DEFAULT '',
+    password_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS books (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    author TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'Boshqa',
+    copies INTEGER NOT NULL DEFAULT 1 CHECK (copies >= 0),
+    available INTEGER NOT NULL DEFAULT 1 CHECK (available >= 0 AND available <= copies),
+    cover_url TEXT,
+    audio_url TEXT,
+    added INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS orders (
+    id TEXT PRIMARY KEY,
+    user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    book_id TEXT REFERENCES books(id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    name TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    days INTEGER NOT NULL CHECK (days BETWEEN 1 AND 30),
+    at INTEGER NOT NULL,
+    return_by INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'taken', 'returned')),
+    returned_at INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('student', 'admin')),
+    expires_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS orders_user_idx ON orders(user_id, at DESC);
+  CREATE INDEX IF NOT EXISTS orders_status_due_idx ON orders(status, return_by);
+  CREATE INDEX IF NOT EXISTS orders_book_idx ON orders(book_id, status);
+  CREATE INDEX IF NOT EXISTS books_category_idx ON books(category, title);
+  CREATE INDEX IF NOT EXISTS sessions_expiry_idx ON sessions(expires_at);
+`);
+
+function importLegacyJson() {
+  const migration = db.prepare("SELECT name FROM schema_migrations WHERE name = ?").get("legacy-json-v1");
+  if (migration || !fs.existsSync(LEGACY_FILE)) return;
+  const legacy = JSON.parse(fs.readFileSync(LEGACY_FILE, "utf8"));
+  const users = Array.isArray(legacy.users) ? legacy.users : [];
+  const books = Array.isArray(legacy.books) ? legacy.books : [];
+  const orders = Array.isArray(legacy.orders) ? legacy.orders : [];
+  const sessions = Array.isArray(legacy.sessions) ? legacy.sessions : [];
+  const insertUser = db.prepare(`
+    INSERT OR IGNORE INTO users (id, name, phone, grade, password_hash, created_at)
+    VALUES (@id, @name, @phone, @grade, @password_hash, @created_at)
+  `);
+  const insertBook = db.prepare(`
+    INSERT OR IGNORE INTO books (id, title, author, category, copies, available, cover_url, audio_url, added)
+    VALUES (@id, @title, @author, @category, @copies, @available, @cover_url, @audio_url, @added)
+  `);
+  const insertOrder = db.prepare(`
+    INSERT OR IGNORE INTO orders (id, user_id, book_id, title, name, phone, days, at, return_by, status, returned_at)
+    VALUES (@id, @user_id, @book_id, @title, @name, @phone, @days, @at, @return_by, @status, @returned_at)
+  `);
+  const insertSession = db.prepare(`
+    INSERT OR IGNORE INTO sessions (token_hash, user_id, role, expires_at)
+    VALUES (@token_hash, @user_id, @role, @expires_at)
+  `);
+  const markMigration = db.prepare("INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)");
+  db.transaction(() => {
+    for (const user of users) {
+      if (!user.id || !user.phone || !user.passwordHash) continue;
+      insertUser.run({
+        id: String(user.id), name: String(user.name || "Reader").slice(0, 60), phone: String(user.phone).slice(0, 20),
+        grade: String(user.grade || "").slice(0, 20), password_hash: user.passwordHash, created_at: Number(user.createdAt) || Date.now(),
+      });
+    }
+    for (const book of books) {
+      if (!book.id || !book.title) continue;
+      const copies = Math.max(0, Math.min(10000, Math.trunc(Number(book.copies) || 1)));
+      insertBook.run({
+        id: String(book.id), title: String(book.title).slice(0, 120), author: String(book.author || "Unknown").slice(0, 80),
+        category: String(book.category || "Boshqa").slice(0, 50), copies, available: copies,
+        cover_url: book.coverUrl || null, audio_url: book.audioUrl || null, added: Number(book.added) || Date.now(),
+      });
+    }
+    for (const order of orders) {
+      const id = String(order.id || "");
+      const bookId = order.bookId && db.prepare("SELECT id FROM books WHERE id = ?").get(String(order.bookId)) ? String(order.bookId) : null;
+      const userId = order.userId && db.prepare("SELECT id FROM users WHERE id = ?").get(String(order.userId)) ? String(order.userId) : null;
+      const days = Math.max(1, Math.min(30, Math.trunc(Number(order.days) || 1)));
+      const at = Number(order.at) || Date.now();
+      const status = ["new", "taken", "returned"].includes(order.status) ? order.status : "new";
+      if (!id || !order.title || !order.name || !order.phone) continue;
+      insertOrder.run({
+        id, user_id: userId, book_id: bookId, title: String(order.title).slice(0, 120),
+        name: String(order.name).slice(0, 60), phone: String(order.phone).slice(0, 20),
+        days, at, return_by: Number(order.returnBy) || at + days * 864e5, status, returned_at: Number(order.returnedAt) || null,
+      });
+    }
+    db.prepare(`
+      UPDATE books SET available = MAX(0, copies - (
+        SELECT COUNT(*) FROM orders WHERE orders.book_id = books.id AND orders.status != 'returned'
+      ))
+    `).run();
+    for (const pair of sessions) {
+      if (!Array.isArray(pair) || pair.length !== 2 || !pair[0] || !pair[1]) continue;
+      const [tokenHash, session] = pair;
+      if (!/^[\da-f]{64}$/i.test(tokenHash) || !["student", "admin"].includes(session.role) || Number(session.expiresAt) <= Date.now()) continue;
+      insertSession.run({
+        token_hash: tokenHash,
+        user_id: session.userId || null,
+        role: session.role,
+        expires_at: Number(session.expiresAt),
+      });
+    }
+    markMigration.run("legacy-json-v1", Date.now());
+  })();
+  console.log("Imported existing data/db.json into SQLite.");
+}
+importLegacyJson();
+
+function toBook(row) {
+  return {
+    id: row.id, title: row.title, author: row.author, category: row.category,
+    copies: row.copies, available: row.available, coverUrl: row.cover_url, audioUrl: row.audio_url, added: row.added,
+  };
+}
+function toOrder(row) {
+  return {
+    id: row.id, userId: row.user_id, bookId: row.book_id, title: row.title, name: row.name,
+    phone: row.phone, days: row.days, at: row.at, returnBy: row.return_by, status: row.status, returnedAt: row.returned_at,
+  };
+}
+function toUser(row) {
+  return { id: row.id, name: row.name, phone: row.phone, grade: row.grade, passwordHash: row.password_hash, createdAt: row.created_at };
+}
+function listBooks({ search = "", category = "", audioOnly = false, limit = 0, offset = 0 } = {}) {
+  const filters = [];
+  const params = {};
+  if (search) { filters.push("(title LIKE @search OR author LIKE @search)"); params.search = `%${search}%`; }
+  if (category) { filters.push("category = @category"); params.category = category; }
+  if (audioOnly) filters.push("audio_url IS NOT NULL");
+  const where = filters.length ? `WHERE ${filters.join(" AND ")}` : "";
+  const total = db.prepare(`SELECT COUNT(*) AS count FROM books ${where}`).get(params).count;
+  const rows = limit
+    ? db.prepare(`SELECT * FROM books ${where} ORDER BY added DESC, title LIMIT @limit OFFSET @offset`).all({ ...params, limit, offset })
+    : db.prepare(`SELECT * FROM books ${where} ORDER BY added DESC, title`).all(params);
+  return { books: rows.map(toBook), total };
+}
+function listOrders({ search = "" } = {}) {
+  if (!search) return db.prepare("SELECT * FROM orders ORDER BY at DESC").all().map(toOrder);
+  return db.prepare(`
+    SELECT * FROM orders WHERE name LIKE @search OR phone LIKE @search OR title LIKE @search ORDER BY at DESC
+  `).all({ search: `%${search}%` }).map(toOrder);
+}
+function listStudents() {
+  return db.prepare(`
+    SELECT users.id, users.name, users.phone, users.grade, users.created_at,
+      COUNT(orders.id) AS order_count,
+      SUM(CASE WHEN orders.status != 'returned' THEN 1 ELSE 0 END) AS active_orders
+    FROM users LEFT JOIN orders ON orders.user_id = users.id
+    GROUP BY users.id ORDER BY users.created_at DESC
+  `).all().map((row) => ({
+    id: row.id, name: row.name, phone: row.phone, grade: row.grade,
+    createdAt: row.created_at, orderCount: row.order_count, activeOrders: row.active_orders || 0,
+  }));
+}
+function listCategories() {
+  return db.prepare("SELECT DISTINCT category FROM books ORDER BY category").all().map((row) => row.category);
+}
+function weeklyStats() {
+  const start = Date.now() - 6 * 864e5;
+  const ordersByDay = db.prepare(`
+    SELECT CAST((at - @start) / 86400000 AS INTEGER) AS day, COUNT(*) AS count
+    FROM orders WHERE at >= @start GROUP BY day ORDER BY day
+  `).all({ start });
+  const counts = Array(7).fill(0);
+  for (const item of ordersByDay) if (item.day >= 0 && item.day < 7) counts[item.day] = item.count;
+  return counts;
+}
+const store = {
+  db,
+  userByPhone: (phone) => { const row = db.prepare("SELECT * FROM users WHERE phone = ?").get(phone); return row ? toUser(row) : null; },
+  userById: (id) => { const row = db.prepare("SELECT * FROM users WHERE id = ?").get(id); return row ? toUser(row) : null; },
+  createUser: (user) => {
+    db.prepare("INSERT INTO users (id, name, phone, grade, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(user.id, user.name, user.phone, user.grade, user.passwordHash, user.createdAt);
+  },
+  listBooks,
+  allBooks: () => listBooks().books,
+  categories: listCategories,
+  getBook: (id) => { const row = db.prepare("SELECT * FROM books WHERE id = ?").get(id); return row ? toBook(row) : null; },
+  createBook: (book) => {
+    db.prepare(`
+      INSERT INTO books (id, title, author, category, copies, available, cover_url, audio_url, added)
+      VALUES (@id, @title, @author, @category, @copies, @available, @cover_url, @audio_url, @added)
+    `).run({ ...book, cover_url: book.coverUrl, audio_url: book.audioUrl });
+    return store.getBook(book.id);
+  },
+  updateBook: (book) => {
+    db.prepare(`
+      UPDATE books SET title=@title, author=@author, category=@category, copies=@copies,
+        available=@available, cover_url=@cover_url, audio_url=@audio_url WHERE id=@id
+    `).run({ ...book, cover_url: book.coverUrl, audio_url: book.audioUrl });
+    return store.getBook(book.id);
+  },
+  deleteBook: (id) => db.transaction(() => {
+    const book = db.prepare("SELECT * FROM books WHERE id = ?").get(id);
+    if (!book) return null;
+    db.prepare("UPDATE orders SET book_id = NULL WHERE book_id = ?").run(id);
+    db.prepare("DELETE FROM books WHERE id = ?").run(id);
+    return toBook(book);
+  })(),
+  createOrder: (order) => db.transaction(() => {
+    const changed = db.prepare("UPDATE books SET available = available - 1 WHERE id = ? AND available > 0").run(order.bookId);
+    if (changed.changes !== 1) return null;
+    db.prepare(`
+      INSERT INTO orders (id, user_id, book_id, title, name, phone, days, at, return_by, status)
+      VALUES (@id, @user_id, @book_id, @title, @name, @phone, @days, @at, @return_by, @status)
+    `).run({ ...order, user_id: order.userId, book_id: order.bookId, return_by: order.returnBy });
+    return store.getOrder(order.id);
+  })(),
+  getOrder: (id) => { const row = db.prepare("SELECT * FROM orders WHERE id = ?").get(id); return row ? toOrder(row) : null; },
+  listOrders,
+  ordersForUser: (userId) => db.prepare("SELECT * FROM orders WHERE user_id = ? ORDER BY at DESC").all(userId).map(toOrder),
+  updateOrderStatus: (id, status, returnedAt = null) => db.transaction(() => {
+    const order = db.prepare("SELECT * FROM orders WHERE id = ?").get(id);
+    if (!order) return null;
+    if (order.status === "returned") return toOrder(order);
+    db.prepare("UPDATE orders SET status = ?, returned_at = ? WHERE id = ?").run(status, returnedAt, id);
+    if (status === "returned" && order.book_id) {
+      db.prepare("UPDATE books SET available = MIN(copies, available + 1) WHERE id = ?").run(order.book_id);
+    }
+    return store.getOrder(id);
+  })(),
+  deleteOrder: (id) => db.transaction(() => {
+    const order = db.prepare("SELECT * FROM orders WHERE id = ?").get(id);
+    if (!order) return false;
+    if (order.status !== "returned" && order.book_id) db.prepare("UPDATE books SET available = MIN(copies, available + 1) WHERE id = ?").run(order.book_id);
+    db.prepare("DELETE FROM orders WHERE id = ?").run(id);
+    return true;
+  })(),
+  listStudents,
+  dashboardStats: () => {
+    const row = db.prepare(`
+      SELECT (SELECT COUNT(*) FROM books) AS total_books,
+        (SELECT COUNT(*) FROM orders WHERE status != 'returned') AS active_orders,
+        (SELECT COUNT(*) FROM orders WHERE status != 'returned' AND return_by < ?) AS overdue,
+        (SELECT COUNT(*) FROM users) AS students
+    `).get(Date.now());
+    return { totalBooks: row.total_books, activeOrders: row.active_orders, overdue: row.overdue, students: row.students, weeklyOrders: weeklyStats() };
+  },
+  saveSession: (tokenHash, session) => db.prepare("INSERT OR REPLACE INTO sessions (token_hash, user_id, role, expires_at) VALUES (?, ?, ?, ?)").run(tokenHash, session.userId || null, session.role, session.expiresAt),
+  getSession: (tokenHash) => db.prepare("SELECT * FROM sessions WHERE token_hash = ?").get(tokenHash),
+  deleteSession: (tokenHash) => db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash),
+  removeExpiredSessions: (now = Date.now()) => db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(now),
+  close: () => db.close(),
+};
+
+module.exports = store;

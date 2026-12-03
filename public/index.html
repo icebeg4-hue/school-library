@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#183c36">
+  <meta name="description" content="Maktab kutubxonasi — kitoblarni toping va buyurtma qiling.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Kitobxona">
+  <title>Maktab kutubxonasi</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon-192.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/icon-192.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="page-glow" aria-hidden="true"></div>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Maktab kutubxonasi bosh sahifasi">
+      <span class="brand-mark" aria-hidden="true"><span></span><span></span></span>
+      <span><strong>Kitobxona</strong><small>maktab kutubxonasi</small></span>
+    </a>
+    <nav class="desktop-nav" aria-label="Asosiy navigatsiya">
+      <button class="nav-link active" data-view="books" data-i18n="navBooks">Kitoblar</button>
+      <button class="nav-link" data-view="audio" data-i18n="navAudio">Audio</button>
+      <button class="nav-link" data-view="orders" data-i18n="navOrders">Buyurtmalarim</button>
+      <button class="nav-link" data-view="profile" data-i18n="navProfile">Profil</button>
+    </nav>
+    <div class="top-actions">
+      <label class="sr-only" for="languageSelect">Language</label>
+      <select id="languageSelect" class="language-select" aria-label="Til / Язык / Language">
+        <option value="uz">UZ</option><option value="ru">RU</option><option value="en">EN</option>
+      </select>
+      <button class="icon-button theme-toggle" id="themeToggle" aria-label="Rang mavzusini almashtirish" title="Mavzuni almashtirish">
+        <svg class="sun-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"></path></svg>
+      </button>
+      <button class="button button-outline admin-open" id="adminOpen" data-i18n="adminPanel">Admin paneli</button>
+      <button class="button button-small hide" id="logoutButton" data-i18n="logout">Chiqish</button>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <section class="view active" id="booksView" aria-labelledby="heroTitle">
+      <div class="welcome-band">
+        <div class="welcome-copy">
+          <span class="welcome-kicker"><span class="live-dot"></span><span data-i18n="welcomeKicker">Bugun nimani o'qiymiz?</span></span>
+          <h1 id="heroTitle" data-i18n="heroTitle">Yangi olamlar<br>bir sahifadan boshlanadi.</h1>
+          <p data-i18n="heroText">Kutubxonadagi kitoblarni ko'ring, yoqqanini tanlang va o'qish muddatini belgilang.</p>
+          <button class="text-action" data-view="books"><span data-i18n="exploreBooks">Kitoblarni ko'rish</span><span aria-hidden="true">↘</span></button>
+        </div>
+        <div class="book-art" aria-hidden="true">
+          <div class="art-orbit orbit-one"></div><div class="art-orbit orbit-two"></div>
+          <div class="art-book art-book-back"></div>
+          <div class="art-book art-book-front"><span>Har bir kitob<br>yangi yo'l.</span><i></i></div>
+          <span class="art-star star-one">✳</span><span class="art-star star-two">✦</span>
+        </div>
+        <div class="welcome-index" aria-hidden="true"><span>01</span><span class="index-line"></span><span>READ</span></div>
+      </div>
+
+      <div class="section-heading">
+        <div><p class="eyebrow" data-i18n="catalogEyebrow">KUTUBXONA JAVONI</p><h2 data-i18n="catalogTitle">O'zingizga mos kitob toping</h2></div>
+        <span class="result-count" id="bookCount"></span>
+      </div>
+      <div class="catalog-tools">
+        <label class="search-box">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 5 5"></path></svg>
+          <input id="searchInput" type="search" placeholder="Kitob yoki muallifni qidiring" data-i18n-placeholder="searchPlaceholder" autocomplete="off">
+          <kbd>⌘ K</kbd>
+        </label>
+        <button class="filter-toggle" id="audioFilter" aria-pressed="false"><span class="audio-glyph">♫</span><span data-i18n="audioOnly">Audio kitoblar</span></button>
+      </div>
+      <div class="category-chips" id="categoryChips" aria-label="Kitob kategoriyalari"></div>
+      <div class="book-grid" id="bookGrid" aria-live="polite">
+        <div class="skeleton-book"><div></div><i></i><i></i></div>
+        <div class="skeleton-book"><div></div><i></i><i></i></div>
+        <div class="skeleton-book"><div></div><i></i><i></i></div>
+      </div>
+      <button class="button button-outline load-more hide" id="loadMoreBooks" data-i18n="loadMore">Ko'proq ko'rish</button>
+      <div class="empty-state hide" id="bookEmpty">
+        <span class="empty-illustration" aria-hidden="true">⌕</span>
+        <h3 data-i18n="emptyBooksTitle">Bu yerda hozircha kitob yo'q</h3>
+        <p data-i18n="emptyBooksText">Qidiruvni o'zgartiring yoki kutubxonachi yangi kitob qo'shishini kuting.</p>
+      </div>
+    </section>
+
+    <section class="view" id="audioView" aria-labelledby="audioTitle">
+      <div class="section-heading page-heading"><div><p class="eyebrow" data-i18n="audioEyebrow">TINGLANG VA TASAVVUR QILING</p><h1 id="audioTitle" data-i18n="audioTitle">Audio kitoblar</h1><p class="section-lead" data-i18n="audioLead">O'qishga qulay vaqt bo'lmasa, tinglash uchun tanlang.</p></div></div>
+      <div class="book-grid" id="audioGrid"></div>
+      <div class="empty-state hide" id="audioEmpty"><span class="empty-illustration" aria-hidden="true">♫</span><h3 data-i18n="emptyAudioTitle">Audio kitoblar hali yo'q</h3><p data-i18n="emptyAudioText">Yangi audio asarlar qo'shilganda shu yerda ko'rinadi.</p></div>
+    </section>
+
+    <section class="view" id="ordersView" aria-labelledby="ordersTitle">
+      <div class="section-heading page-heading"><div><p class="eyebrow" data-i18n="ordersEyebrow">O'QISH TARIXI</p><h1 id="ordersTitle" data-i18n="navOrders">Buyurtmalarim</h1><p class="section-lead" data-i18n="ordersLead">Kitoblaringiz va qaytarish muddatlarini shu yerdan kuzating.</p></div></div>
+      <div class="orders-list" id="myOrders"></div>
+      <div class="empty-state hide" id="ordersEmpty"><span class="empty-illustration" aria-hidden="true">⌂</span><h3 data-i18n="emptyOrdersTitle">Hozircha buyurtma yo'q</h3><p data-i18n="emptyOrdersText">Birinchi kitobingizni tanlang — o'qish sarguzashti shu yerdan boshlanadi.</p><button class="button button-dark" data-view="books" data-i18n="browseCatalog">Kitoblarni ko'rish</button></div>
+    </section>
+
+    <section class="view" id="profileView" aria-labelledby="profileTitle">
+      <div class="section-heading page-heading"><div><p class="eyebrow" data-i18n="profileEyebrow">SHAXSIY HUDUD</p><h1 id="profileTitle" data-i18n="navProfile">Profil</h1></div></div>
+      <div id="guestProfile" class="profile-layout">
+        <div class="profile-intro">
+          <span class="profile-seal" aria-hidden="true">K</span>
+          <h2 data-i18n="authWelcome">Kitobxonlar safiga qo'shiling</h2>
+          <p data-i18n="authIntro">Buyurtmalaringizni kuzatish va yangi kitoblarni olish uchun hisobingizga kiring.</p>
+          <div class="profile-note"><span>✦</span><span data-i18n="authNote">Ro'yxatdan o'tish bir daqiqadan kam vaqt oladi.</span></div>
+        </div>
+        <div class="auth-card">
+          <div class="auth-tabs" role="tablist" aria-label="Hisobga kirish">
+            <button class="auth-tab active" role="tab" aria-selected="true" data-auth-tab="login" data-i18n="login">Kirish</button>
+            <button class="auth-tab" role="tab" aria-selected="false" data-auth-tab="register" data-i18n="register">Ro'yxatdan o'tish</button>
+            <span class="auth-indicator"></span>
+          </div>
+          <form id="studentLoginForm" class="auth-form">
+            <label class="field"><span data-i18n="phoneLabel">Telefon raqami</span><input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder=" " required></label>
+            <label class="field"><span data-i18n="passwordLabel">Parol</span><span class="password-wrap"><input name="password" type="password" autocomplete="current-password" placeholder=" " minlength="6" required><button type="button" class="password-toggle" aria-label="Parolni ko'rsatish">◉</button></span></label>
+            <label class="stay-signed"><input name="stay" type="checkbox"><span data-i18n="staySigned">Meni eslab qol</span></label>
+            <p class="form-error" aria-live="polite"></p>
+            <button class="button button-dark button-wide" type="submit" data-i18n="login">Kirish</button>
+          </form>
+          <form id="studentRegisterForm" class="auth-form hide">
+            <label class="field"><span data-i18n="fullName">To'liq ism</span><input name="name" autocomplete="name" placeholder=" " minlength="2" maxlength="60" required></label>
+            <label class="field"><span data-i18n="phoneLabel">Telefon raqami</span><input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder=" " required></label>
+            <label class="field"><span data-i18n="gradeLabel">Sinf (ixtiyoriy)</span><input name="grade" maxlength="20" placeholder=" "></label>
+            <label class="field"><span data-i18n="passwordLabel">Parol</span><span class="password-wrap"><input name="password" type="password" autocomplete="new-password" placeholder=" " minlength="6" required><button type="button" class="password-toggle" aria-label="Parolni ko'rsatish">◉</button></span></label>
+            <div class="strength-meter" aria-live="polite"><span></span><span></span><span></span><small data-i18n="passwordStrength">Parol mustahkamligi</small></div>
+            <label class="field"><span data-i18n="confirmPassword">Parolni tasdiqlang</span><span class="password-wrap"><input name="confirmPassword" type="password" autocomplete="new-password" placeholder=" " minlength="6" required><button type="button" class="password-toggle" aria-label="Parolni ko'rsatish">◉</button></span></label>
+            <p class="form-error" aria-live="polite"></p>
+            <button class="button button-dark button-wide" type="submit" data-i18n="createAccount">Hisob yaratish</button>
+          </form>
+        </div>
+        <div class="download-wrap">
+          <button type="button" class="download-button" data-download><span class="download-icon">📲</span><span data-i18n="downloadApp">Yuklab olish</span><span class="shine" aria-hidden="true"></span></button>
+          <small class="download-meta" data-download-meta data-i18n="downloadMeta">Ilova · 1.0 versiya</small>
+        </div>
+        <button type="button" class="admin-entry" id="adminOpenProfile">Kutubxonachimisiz? <span data-i18n="adminPanel">Admin paneli</span></button>
+      </div>
+      <div id="signedProfile" class="signed-profile hide"></div>
+    </section>
+
+    <section class="view" id="adminView" aria-labelledby="adminTitle">
+      <div class="section-heading page-heading"><div><p class="eyebrow">KUTUBXONACHI HUDUDI</p><h1 id="adminTitle">Admin paneli</h1></div><span class="admin-chip">ADMIN</span></div>
+      <div class="stats-grid" id="adminStats" aria-live="polite"></div>
+      <div class="weekly-card" id="weeklyChartCard"><div class="weekly-head"><div><p class="eyebrow">OXIRGI 7 KUN</p><h2>Buyurtmalar faolligi</h2></div><span class="chart-total" id="weekTotal">0</span></div><div class="weekly-chart" id="weeklyChart" aria-label="Kunlar bo'yicha buyurtmalar grafigi"></div></div>
+      <div class="admin-tabs"><button class="admin-tab active" data-admin-tab="orders">Buyurtmalar</button><button class="admin-tab" data-admin-tab="catalog">Kitoblar katalogi</button><button class="admin-tab" data-admin-tab="students">O'quvchilar</button></div>
+      <div class="admin-pane" id="adminOrdersPane">
+        <div class="admin-toolbar"><h2>Buyurtmalar</h2><button class="button button-outline export-button" id="exportOrders">CSV eksport</button></div>
+        <label class="search-box admin-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 5 5"></path></svg><input id="orderSearch" type="search" placeholder="Ism, telefon yoki kitob bo'yicha qidirish"></label>
+        <div class="table-scroll"><table><thead><tr><th>O'quvchi</th><th>Telefon</th><th>Kitob</th><th>Muddat</th><th>Buyurtma</th><th>Qaytarish</th><th>Holat</th><th></th></tr></thead><tbody id="orderRows"></tbody></table></div>
+        <div class="empty-state compact hide" id="adminNoOrders"><p>Hozircha buyurtmalar yo'q.</p></div>
+      </div>
+      <div class="admin-pane hide" id="adminCatalogPane">
+        <form class="admin-add-form" id="addBookForm">
+          <h2>Yangi kitob qo'shish</h2>
+          <div class="form-columns"><label class="field"><span>Nomi</span><input name="title" placeholder=" " maxlength="120" required></label><label class="field"><span>Muallif</span><input name="author" placeholder=" " maxlength="80"></label></div>
+          <div class="form-columns"><label class="field"><span>Kategoriya</span><input name="category" placeholder=" " maxlength="50"></label><label class="field"><span>Nusxalar soni</span><input name="copies" type="number" min="0" max="10000" value="1" required></label></div>
+          <div class="form-columns"><label class="field"><span>Muqova (ixtiyoriy)</span><input name="cover" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label><label class="field"><span>Audio (ixtiyoriy)</span><input name="audio" type="file" accept="audio/mpeg,audio/mp4,audio/wav,audio/ogg,audio/webm"></label></div>
+          <button class="button button-dark" type="submit">Kitob qo'shish</button>
+        </form>
+        <div class="table-scroll"><table><thead><tr><th>Kitob</th><th>Muallif</th><th>Kategoriya</th><th>Nusxalar</th><th>Media</th><th></th></tr></thead><tbody id="catalogRows"></tbody></table></div>
+      </div>
+      <div class="admin-pane hide" id="adminStudentsPane">
+        <div class="admin-toolbar"><h2>Ro'yxatdan o'tgan o'quvchilar</h2></div>
+        <div class="table-scroll"><table><thead><tr><th>O'quvchi</th><th>Telefon</th><th>Sinf</th><th>Buyurtmalar</th><th>Faol</th></tr></thead><tbody id="studentRows"></tbody></table></div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav" aria-label="Mobil navigatsiya">
+    <button class="bottom-link active" data-view="books"><span aria-hidden="true">▤</span><small data-i18n="navBooks">Kitoblar</small></button>
+    <button class="bottom-link" data-view="audio"><span aria-hidden="true">♫</span><small data-i18n="navAudio">Audio</small></button>
+    <button class="bottom-link" data-view="orders"><span aria-hidden="true">⌑</span><small data-i18n="navOrders">Buyurtmalarim</small></button>
+    <button class="bottom-link" data-view="profile"><span aria-hidden="true">◉</span><small data-i18n="navProfile">Profil</small></button>
+  </nav>
+
+  <div class="sheet-backdrop" id="bookSheet" aria-hidden="true">
+    <section class="detail-sheet" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+      <button class="sheet-close" data-close-sheet aria-label="Yopish">×</button>
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="detail-content" id="detailContent"></div>
+    </section>
+  </div>
+
+  <div class="modal-backdrop" id="adminLoginModal" aria-hidden="true">
+    <section class="dialog-card admin-login-card" role="dialog" aria-modal="true" aria-labelledby="adminLoginTitle">
+      <button class="dialog-close" data-close-modal aria-label="Yopish">×</button>
+      <span class="admin-seal">K</span><p class="eyebrow">KUTUBXONACHI KIRISHI</p><h2 id="adminLoginTitle">Admin paneli</h2>
+      <form id="adminLoginForm"><label class="field"><span>Foydalanuvchi nomi</span><input name="username" autocomplete="username" placeholder=" " required></label><label class="field"><span>Parol</span><span class="password-wrap"><input name="password" type="password" autocomplete="current-password" placeholder=" " required><button type="button" class="password-toggle" aria-label="Parolni ko'rsatish">◉</button></span></label><p class="form-error" aria-live="polite"></p><button class="button button-dark button-wide" type="submit">Kirish</button></form>
+    </section>
+  </div>
+
+  <div class="modal-backdrop" id="iosInstallModal" aria-hidden="true">
+    <section class="dialog-card install-card" role="dialog" aria-modal="true" aria-labelledby="installTitle">
+      <button class="dialog-close" data-close-modal aria-label="Yopish">×</button><div class="install-illustration" aria-hidden="true"><span class="phone-frame"><i></i><b>↥</b><em>+</em></span><span class="install-spark">✦</span></div>
+      <p class="eyebrow" data-i18n="installEyebrow">BOSH EKRANGA QO'SHING</p><h2 id="installTitle" data-i18n="installTitle">Kitobxona doim yoningizda</h2><p data-i18n="installText">Safari menyusini oching, so'ng “Bosh ekranga qo'shish”ni tanlang.</p><div class="install-steps"><span>1</span><b data-i18n="shareStep">Ulashish tugmasini bosing</b><span>2</span><b data-i18n="homeStep">“Bosh ekranga qo'shish”ni tanlang</b></div>
+    </section>
+  </div>
+  <div class="modal-backdrop" id="editBookModal" aria-hidden="true">
+    <section class="dialog-card edit-book-card" role="dialog" aria-modal="true" aria-labelledby="editBookTitle">
+      <button class="dialog-close" data-close-modal aria-label="Yopish">×</button>
+      <p class="eyebrow">KATALOG TAHRIRI</p><h2 id="editBookTitle">Kitobni tahrirlash</h2>
+      <form class="admin-add-form" id="editBookForm">
+        <label class="field"><span>Nomi</span><input name="title" placeholder=" " maxlength="120" required></label>
+        <label class="field"><span>Muallif</span><input name="author" placeholder=" " maxlength="80" required></label>
+        <label class="field"><span>Kategoriya</span><input name="category" placeholder=" " maxlength="50" required></label>
+        <label class="field"><span>Nusxalar soni</span><input name="copies" type="number" min="0" max="10000" required></label>
+        <label class="field"><span>Yangi muqova (ixtiyoriy)</span><input name="cover" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label>
+        <label class="field"><span>Yangi audio (ixtiyoriy)</span><input name="audio" type="file" accept="audio/mpeg,audio/mp4,audio/wav,audio/ogg,audio/webm"></label>
+        <p class="form-error" aria-live="polite"></p><button class="button button-dark button-wide" type="submit">Saqlash</button>
+      </form>
+    </section>
+  </div>
+  <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="true"></div>
+  <script src="/config.js" defer></script>
+  <script src="/app.js" defer></script>
+</body>
+</html>
