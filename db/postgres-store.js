@@ -1,0 +1,295 @@
+const { Pool } = require("pg");
+
+const connectionString = process.env.POSTGRES_URL || process.env.DATABASE_URL;
+const pool = new Pool({ connectionString, max: 3, connectionTimeoutMillis: 10000 });
+
+const schema = `
+  CREATE TABLE IF NOT EXISTS schema_migrations (
+    name TEXT PRIMARY KEY,
+    applied_at BIGINT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    phone TEXT NOT NULL UNIQUE,
+    grade TEXT NOT NULL DEFAULT '',
+    password_hash TEXT NOT NULL,
+    created_at BIGINT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS books (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    author TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'Boshqa',
+    copies INTEGER NOT NULL DEFAULT 1 CHECK (copies >= 0),
+    available INTEGER NOT NULL DEFAULT 1 CHECK (available >= 0 AND available <= copies),
+    cover_url TEXT,
+    audio_url TEXT,
+    added BIGINT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS orders (
+    id TEXT PRIMARY KEY,
+    user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    book_id TEXT REFERENCES books(id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    name TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    days INTEGER NOT NULL CHECK (days BETWEEN 1 AND 30),
+    "at" BIGINT NOT NULL,
+    return_by BIGINT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'taken', 'returned')),
+    returned_at BIGINT
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('student', 'admin')),
+    expires_at BIGINT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS orders_user_idx ON orders(user_id, "at" DESC);
+  CREATE INDEX IF NOT EXISTS orders_status_due_idx ON orders(status, return_by);
+  CREATE INDEX IF NOT EXISTS orders_book_idx ON orders(book_id, status);
+  CREATE INDEX IF NOT EXISTS books_category_idx ON books(category, title);
+  CREATE INDEX IF NOT EXISTS sessions_expiry_idx ON sessions(expires_at);
+`;
+
+let schemaPromise;
+function ensureSchema() {
+  if (!connectionString) return Promise.reject(new Error("Set POSTGRES_URL or DATABASE_URL to connect Vercel to PostgreSQL"));
+  if (!schemaPromise) {
+    schemaPromise = pool.query(schema).catch((error) => {
+      schemaPromise = null;
+      throw error;
+    });
+  }
+  return schemaPromise;
+}
+
+async function query(text, values) {
+  await ensureSchema();
+  return pool.query(text, values);
+}
+
+async function transaction(callback) {
+  await ensureSchema();
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await callback(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    try { await client.query("ROLLBACK"); }
+    catch (rollbackError) { console.error("PostgreSQL rollback failed:", rollbackError.message); }
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+function toBook(row) {
+  if (!row) return null;
+  return {
+    id: row.id, title: row.title, author: row.author, category: row.category,
+    copies: Number(row.copies), available: Number(row.available),
+    coverUrl: row.cover_url, audioUrl: row.audio_url, added: Number(row.added),
+  };
+}
+function toOrder(row) {
+  if (!row) return null;
+  return {
+    id: row.id, userId: row.user_id, bookId: row.book_id, title: row.title,
+    name: row.name, phone: row.phone, days: Number(row.days), at: Number(row.at),
+    returnBy: Number(row.return_by), status: row.status,
+    returnedAt: row.returned_at === null ? null : Number(row.returned_at),
+  };
+}
+function toUser(row) {
+  if (!row) return null;
+  return {
+    id: row.id, name: row.name, phone: row.phone, grade: row.grade,
+    passwordHash: row.password_hash, createdAt: Number(row.created_at),
+  };
+}
+
+async function listBooks({ search = "", category = "", audioOnly = false, limit = 0, offset = 0 } = {}) {
+  const conditions = [];
+  const values = [];
+  if (search) {
+    values.push(`%${search}%`);
+    conditions.push(`(title ILIKE $${values.length} OR author ILIKE $${values.length})`);
+  }
+  if (category) {
+    values.push(category);
+    conditions.push(`category = $${values.length}`);
+  }
+  if (audioOnly) conditions.push("audio_url IS NOT NULL");
+  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  const count = await query(`SELECT COUNT(*) AS count FROM books ${where}`, values);
+  let rows;
+  if (limit) {
+    const pageValues = [...values, limit, offset];
+    rows = await query(
+      `SELECT * FROM books ${where} ORDER BY added DESC, title LIMIT $${pageValues.length - 1} OFFSET $${pageValues.length}`,
+      pageValues,
+    );
+  } else {
+    rows = await query(`SELECT * FROM books ${where} ORDER BY added DESC, title`, values);
+  }
+  return { books: rows.rows.map(toBook), total: Number(count.rows[0].count) };
+}
+
+async function listOrders({ search = "" } = {}) {
+  const result = search
+    ? await query(
+      `SELECT * FROM orders WHERE name ILIKE $1 OR phone ILIKE $1 OR title ILIKE $1 ORDER BY "at" DESC`,
+      [`%${search}%`],
+    )
+    : await query('SELECT * FROM orders ORDER BY "at" DESC');
+  return result.rows.map(toOrder);
+}
+
+const store = {
+  init: ensureSchema,
+  userByPhone: async (phone) => {
+    const result = await query("SELECT * FROM users WHERE phone = $1", [phone]);
+    return toUser(result.rows[0]);
+  },
+  userById: async (id) => {
+    const result = await query("SELECT * FROM users WHERE id = $1", [id]);
+    return toUser(result.rows[0]);
+  },
+  createUser: async (user) => {
+    await query(
+      "INSERT INTO users (id, name, phone, grade, password_hash, created_at) VALUES ($1, $2, $3, $4, $5, $6)",
+      [user.id, user.name, user.phone, user.grade, user.passwordHash, user.createdAt],
+    );
+  },
+  listBooks,
+  allBooks: async () => (await listBooks()).books,
+  categories: async () => {
+    const result = await query("SELECT DISTINCT category FROM books ORDER BY category");
+    return result.rows.map((row) => row.category);
+  },
+  getBook: async (id) => {
+    const result = await query("SELECT * FROM books WHERE id = $1", [id]);
+    return toBook(result.rows[0]);
+  },
+  createBook: async (book) => {
+    await query(`
+      INSERT INTO books (id, title, author, category, copies, available, cover_url, audio_url, added)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    `, [book.id, book.title, book.author, book.category, book.copies, book.available, book.coverUrl, book.audioUrl, book.added]);
+    return store.getBook(book.id);
+  },
+  updateBook: async (book) => {
+    await query(`
+      UPDATE books SET title=$1, author=$2, category=$3, copies=$4, available=$5,
+        cover_url=$6, audio_url=$7 WHERE id=$8
+    `, [book.title, book.author, book.category, book.copies, book.available, book.coverUrl, book.audioUrl, book.id]);
+    return store.getBook(book.id);
+  },
+  deleteBook: (id) => transaction(async (client) => {
+    const result = await client.query("SELECT * FROM books WHERE id = $1", [id]);
+    const book = result.rows[0];
+    if (!book) return null;
+    await client.query("DELETE FROM books WHERE id = $1", [id]);
+    return toBook(book);
+  }),
+  createOrder: (order) => transaction(async (client) => {
+    const updated = await client.query(
+      "UPDATE books SET available = available - 1 WHERE id = $1 AND available > 0 RETURNING id",
+      [order.bookId],
+    );
+    if (updated.rowCount !== 1) return null;
+    await client.query(`
+      INSERT INTO orders (id, user_id, book_id, title, name, phone, days, "at", return_by, status)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    `, [order.id, order.userId, order.bookId, order.title, order.name, order.phone, order.days, order.at, order.returnBy, order.status]);
+    const result = await client.query("SELECT * FROM orders WHERE id = $1", [order.id]);
+    return toOrder(result.rows[0]);
+  }),
+  getOrder: async (id) => {
+    const result = await query("SELECT * FROM orders WHERE id = $1", [id]);
+    return toOrder(result.rows[0]);
+  },
+  listOrders,
+  ordersForUser: async (userId) => {
+    const result = await query('SELECT * FROM orders WHERE user_id = $1 ORDER BY "at" DESC', [userId]);
+    return result.rows.map(toOrder);
+  },
+  updateOrderStatus: (id, status, returnedAt = null) => transaction(async (client) => {
+    const selected = await client.query("SELECT * FROM orders WHERE id = $1 FOR UPDATE", [id]);
+    const order = selected.rows[0];
+    if (!order) return null;
+    if (order.status === "returned") return toOrder(order);
+    await client.query("UPDATE orders SET status = $1, returned_at = $2 WHERE id = $3", [status, returnedAt, id]);
+    if (status === "returned" && order.book_id) {
+      await client.query("UPDATE books SET available = LEAST(copies, available + 1) WHERE id = $1", [order.book_id]);
+    }
+    const updated = await client.query("SELECT * FROM orders WHERE id = $1", [id]);
+    return toOrder(updated.rows[0]);
+  }),
+  deleteOrder: (id) => transaction(async (client) => {
+    const selected = await client.query("SELECT * FROM orders WHERE id = $1 FOR UPDATE", [id]);
+    const order = selected.rows[0];
+    if (!order) return false;
+    if (order.status !== "returned" && order.book_id) {
+      await client.query("UPDATE books SET available = LEAST(copies, available + 1) WHERE id = $1", [order.book_id]);
+    }
+    await client.query("DELETE FROM orders WHERE id = $1", [id]);
+    return true;
+  }),
+  listStudents: async () => {
+    const result = await query(`
+      SELECT users.id, users.name, users.phone, users.grade, users.created_at,
+        COUNT(orders.id)::int AS order_count,
+        SUM(CASE WHEN orders.status != 'returned' THEN 1 ELSE 0 END)::int AS active_orders
+      FROM users LEFT JOIN orders ON orders.user_id = users.id
+      GROUP BY users.id ORDER BY users.created_at DESC
+    `);
+    return result.rows.map((row) => ({
+      id: row.id, name: row.name, phone: row.phone, grade: row.grade,
+      createdAt: Number(row.created_at), orderCount: row.order_count,
+      activeOrders: row.active_orders || 0,
+    }));
+  },
+  dashboardStats: async () => {
+    const [stats, weekly] = await Promise.all([
+      query(`
+        SELECT (SELECT COUNT(*)::int FROM books) AS total_books,
+          (SELECT COUNT(*)::int FROM orders WHERE status != 'returned') AS active_orders,
+          (SELECT COUNT(*)::int FROM orders WHERE status != 'returned' AND return_by < $1) AS overdue,
+          (SELECT COUNT(*)::int FROM users) AS students
+      `, [Date.now()]),
+      query(`
+        SELECT FLOOR(("at" - $1) / 86400000.0)::int AS day, COUNT(*)::int AS count
+        FROM orders WHERE "at" >= $1 GROUP BY day ORDER BY day
+      `, [Date.now() - 6 * 864e5]),
+    ]);
+    const ordersByDay = Array(7).fill(0);
+    for (const row of weekly.rows) if (row.day >= 0 && row.day < 7) ordersByDay[row.day] = row.count;
+    const row = stats.rows[0];
+    return {
+      totalBooks: row.total_books, activeOrders: row.active_orders,
+      overdue: row.overdue, students: row.students, weeklyOrders: ordersByDay,
+    };
+  },
+  saveSession: async (tokenHash, session) => {
+    await query(`
+      INSERT INTO sessions (token_hash, user_id, role, expires_at) VALUES ($1, $2, $3, $4)
+      ON CONFLICT (token_hash) DO UPDATE SET user_id = EXCLUDED.user_id,
+        role = EXCLUDED.role, expires_at = EXCLUDED.expires_at
+    `, [tokenHash, session.userId || null, session.role, session.expiresAt]);
+  },
+  getSession: async (tokenHash) => {
+    const result = await query("SELECT * FROM sessions WHERE token_hash = $1", [tokenHash]);
+    const row = result.rows[0];
+    return row ? { ...row, expires_at: Number(row.expires_at) } : null;
+  },
+  deleteSession: async (tokenHash) => query("DELETE FROM sessions WHERE token_hash = $1", [tokenHash]),
+  removeExpiredSessions: async (now = Date.now()) => query("DELETE FROM sessions WHERE expires_at <= $1", [now]),
+  close: () => pool.end(),
+};
+
+module.exports = store;

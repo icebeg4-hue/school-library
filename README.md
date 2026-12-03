@@ -27,8 +27,9 @@ accounts, personal orders, and a role-protected librarian dashboard.
    inventory, and legacy migration integration test.
 
 The web app uses the server's origin by default. Change
-`public/config.js` only when the frontend or Android WebView must call a
-separately deployed HTTPS API.
+`public/config.js` only when the Android WebView must call a separately
+deployed HTTPS API. `npm start` builds the small Vercel Blob upload client
+bundle before starting the local server.
 
 ## Database, migration, and backups
 
@@ -50,7 +51,9 @@ npm run backup -- data/backups/library-copy.sqlite
 Back up the `uploads/` directory alongside the SQLite database. In production,
 set `DATA_DIR`, `DB_FILE`, and `UPLOAD_DIR` to persistent storage paths. Avoid
 copying a live SQLite file with ordinary file-copy tools; use the backup
-command.
+command. The SQLite backup command is for local SQLite only. On Vercel, use
+Neon's database backup/export tools for PostgreSQL and the Vercel Blob store
+for media.
 
 ## What is included
 
@@ -65,10 +68,44 @@ command.
   responsive book search/category filtering, and paginated catalog loading.
 - PWA manifest, generated 192/512 SVG icons, service-worker shell/book-list
   caching, and an Android Capacitor project scaffold.
+- Vercel-ready Express API with Neon/PostgreSQL persistence and authenticated
+  direct-to-Blob uploads, while local development continues to use SQLite and
+  disk uploads.
 - Order-count dashboard, overdue and active-order totals, and a weekly chart.
 
-The API requires a strong `ADMIN_PASS` environment variable at startup; there
-is no shipped default admin password.
+The API requires a strong `ADMIN_PASS` environment variable for administrator
+login; there is no shipped default admin password.
+
+## Deploy to Vercel
+
+The project is configured for Vercel's Express runtime. Vercel Functions do
+not persist local SQLite files or uploaded files, so production uses
+PostgreSQL and Vercel Blob instead. The local SQLite/JSON migration remains
+available for development.
+
+1. Import `icebeg4-hue/school-library` from the Vercel dashboard and keep the
+   project root as the root directory. Use `npm run build` as the build
+   command; Vercel serves `public/` assets through its CDN and runs `server.js`
+   as the Express function.
+2. From the Vercel Marketplace, connect a Neon PostgreSQL database to the
+   project. Ensure `POSTGRES_URL` or `DATABASE_URL` is present in the
+   Production environment. Tables and indexes are initialized automatically
+   on the first API request.
+3. Create a **public** Vercel Blob store and connect it to the project. Enable
+   the `BLOB_READ_WRITE_TOKEN` environment variable. Covers and audio are
+   uploaded directly from the browser; the server issues tokens only to
+   authenticated administrators and limits file types and size.
+4. Add `ADMIN_USER` and a unique `ADMIN_PASS` (at least 12 characters) under
+   Project Settings → Environment Variables. Do not put either secret in
+   source control. Use only free-tier resources unless you explicitly choose
+   to upgrade; check the provider dashboards for current quotas and billing.
+5. Redeploy after connecting the database, Blob store, and environment
+   variables. Open the production URL from Vercel's Deployments page. The
+   catalog starts empty until an administrator adds books.
+
+Vercel's static frontend and API share one origin, so the default API base
+setting works without a domain or CORS override. Keep student data in the
+connected database, not in the repository.
 
 ## PWA install and offline behavior
 
@@ -137,6 +174,7 @@ From the project root in PowerShell, sync and build a debug APK:
 
 ```powershell
 npm install
+npm run build
 npx cap sync android
 Set-Location android
 .\gradlew.bat assembleDebug

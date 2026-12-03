@@ -9,13 +9,17 @@ const { promisify } = require("util");
 const helmet = require("helmet");
 const cors = require("cors");
 const rateLimit = require("express-rate-limit");
+const { del: deleteBlob, put: putBlob } = require("@vercel/blob");
+const { handleUpload } = require("@vercel/blob/client");
 const store = require("./db/store");
 
 const PORT = Number(process.env.PORT) || 3000;
 const ADMIN_USER = process.env.ADMIN_USER || "admin";
 const ADMIN_PASS = process.env.ADMIN_PASS || "";
 const APP_VERSION = process.env.APP_VERSION || "1.0";
-const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, "uploads");
+const IS_VERCEL = Boolean(process.env.VERCEL);
+const USE_BLOB_STORAGE = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+const UPLOAD_DIR = process.env.UPLOAD_DIR || (IS_VERCEL ? "/tmp/uploads" : path.join(__dirname, "uploads"));
 const APK_FILE = path.join(__dirname, "public", "downloads", "school-library.apk");
 const SCRYPT = promisify(crypto.scrypt);
 const SHORT_SESSION_TTL = 8 * 60 * 60 * 1000;
@@ -23,12 +27,12 @@ const LONG_SESSION_TTL = 30 * 24 * 60 * 60 * 1000;
 const COOKIE_NAME = "school_session";
 const isProduction = process.env.NODE_ENV === "production";
 
-if (ADMIN_PASS.length < 12) {
+if (ADMIN_PASS.length < 12 && !IS_VERCEL) {
   console.error("Set ADMIN_PASS to a strong password of at least 12 characters before starting the server.");
   process.exit(1);
 }
 
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+if (!IS_VERCEL) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 const uid = () => crypto.randomBytes(12).toString("hex");
 const hashSessionToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
 const allowedOrigins = new Set([
@@ -41,7 +45,7 @@ const mediaTypes = {
   "audio/x-wav": ".wav", "audio/ogg": ".ogg", "audio/webm": ".webm",
 };
 const upload = multer({
-  storage: multer.diskStorage({
+  storage: IS_VERCEL ? multer.memoryStorage() : multer.diskStorage({
     destination: UPLOAD_DIR,
     filename: (req, file, callback) => callback(null, `${uid()}${mediaTypes[file.mimetype]}`),
   }),
@@ -85,6 +89,7 @@ function readCookie(req, name) {
   }
   return "";
 }
+const asyncRoute = (handler) => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
 function cookieSameSite(req) {
   const origin = req.get("origin");
   if (!origin || !allowedOrigins.has(origin)) return "Strict";
@@ -106,22 +111,22 @@ function clearSessionCookie(req, res) {
   const secure = cookieSecure(req);
   res.setHeader("Set-Cookie", `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=${cookieSameSite(req)}; Max-Age=0${secure ? "; Secure" : ""}`);
 }
-function attachSession(req, res, next) {
+const attachSession = asyncRoute(async (req, res, next) => {
   const token = readCookie(req, COOKIE_NAME);
   const tokenHash = token ? hashSessionToken(token) : "";
-  const session = tokenHash ? store.getSession(tokenHash) : null;
+  const session = tokenHash ? await store.getSession(tokenHash) : null;
   if (!session) return next();
   if (session.expires_at <= Date.now()) {
-    store.deleteSession(tokenHash);
+    await store.deleteSession(tokenHash);
     clearSessionCookie(req, res);
     return next();
   }
   if (session.role === "admin") {
     req.user = { role: "admin", name: "Librarian" };
   } else {
-    const user = store.userById(session.user_id);
+    const user = await store.userById(session.user_id);
     if (!user) {
-      store.deleteSession(tokenHash);
+      await store.deleteSession(tokenHash);
       clearSessionCookie(req, res);
       return next();
     }
@@ -129,12 +134,12 @@ function attachSession(req, res, next) {
   }
   req.sessionToken = tokenHash;
   next();
-}
-function createSession(req, res, user, staySignedIn) {
+});
+async function createSession(req, res, user, staySignedIn) {
   const token = crypto.randomBytes(32).toString("hex");
   const ttl = staySignedIn ? LONG_SESSION_TTL : SHORT_SESSION_TTL;
-  store.saveSession(hashSessionToken(token), { userId: user.id, role: user.role, expiresAt: Date.now() + ttl });
-  store.removeExpiredSessions();
+  await store.saveSession(hashSessionToken(token), { userId: user.id, role: user.role, expiresAt: Date.now() + ttl });
+  await store.removeExpiredSessions();
   setSessionCookie(req, res, token, ttl);
 }
 function requireAuth(req, res, next) {
@@ -169,16 +174,63 @@ function limiter(max, windowMs) {
     message: { error: "Too many requests, try again later" },
   });
 }
-function removeFile(url) {
+async function removeFile(url) {
   if (!url) return;
+  if (url.startsWith("https://")) {
+    if (USE_BLOB_STORAGE) await deleteBlob(url);
+    return;
+  }
   const file = path.join(UPLOAD_DIR, path.basename(url));
   try { fs.unlinkSync(file); } catch (error) { if (error.code !== "ENOENT") throw error; }
 }
-function removeUploadedFiles(files) {
+async function removeUploadedFiles(files) {
   if (!files) return;
   for (const entries of Object.values(files)) for (const file of entries) {
-    try { fs.unlinkSync(file.path); } catch (error) { if (error.code !== "ENOENT") throw error; }
+    if (file.blobUrl) await removeFile(file.blobUrl);
+    else if (file.path) {
+      try { fs.unlinkSync(file.path); } catch (error) { if (error.code !== "ENOENT") throw error; }
+    }
   }
+}
+async function storeUploadedFile(file, type) {
+  if (!file) return null;
+  if (IS_VERCEL) {
+    if (!USE_BLOB_STORAGE) {
+      const error = new Error("Vercel Blob is not connected to this deployment");
+      error.status = 503;
+      throw error;
+    }
+    const result = await putBlob(
+      `books/${type}/${uid()}${mediaTypes[file.mimetype]}`,
+      file.buffer,
+      { access: "public", contentType: file.mimetype, addRandomSuffix: false },
+    );
+    file.blobUrl = result.url;
+    return result.url;
+  }
+  return `/uploads/${file.filename}`;
+}
+function isPublicBlobUrl(value) {
+  try { return new URL(value).hostname.endsWith(".public.blob.vercel-storage.com"); }
+  catch { return false; }
+}
+function createBlobUploadToken(type) {
+  const payload = Buffer.from(JSON.stringify({ type, expiresAt: Date.now() + 60_000 })).toString("base64url");
+  const signature = crypto.createHmac("sha256", process.env.BLOB_READ_WRITE_TOKEN).update(payload).digest("base64url");
+  return `${payload}.${signature}`;
+}
+function readBlobUploadToken(token) {
+  if (!USE_BLOB_STORAGE || typeof token !== "string") return null;
+  const [payload, signature] = token.split(".");
+  if (!payload || !signature) return null;
+  const expected = crypto.createHmac("sha256", process.env.BLOB_READ_WRITE_TOKEN).update(payload).digest();
+  let actual;
+  try { actual = Buffer.from(signature, "base64url"); } catch { return null; }
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
+  try {
+    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    return data.expiresAt > Date.now() && ["cover", "audio"].includes(data.type) ? data : null;
+  } catch { return null; }
 }
 function parseCopies(value, fallback = 1) {
   const copies = value === undefined || value === "" ? fallback : Number(value);
@@ -207,8 +259,8 @@ app.use(helmet({
       defaultSrc: ["'self'"],
       scriptSrc: ["'self'"],
       styleSrc: ["'self'", "'unsafe-inline'"],
-      imgSrc: ["'self'", "data:", "blob:"],
-      mediaSrc: ["'self'", "blob:"],
+      imgSrc: ["'self'", "https:", "data:", "blob:"],
+      mediaSrc: ["'self'", "https:", "blob:"],
       connectSrc: ["'self'", "https:", "http://localhost", "capacitor:"],
       objectSrc: ["'none'"],
       baseUri: ["'self'"],
@@ -223,20 +275,60 @@ app.use("/api", cors({
   },
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type"],
+  allowedHeaders: ["Content-Type", "X-School-Upload-Token"],
   maxAge: 600,
 }));
 app.use(express.json({ limit: "20kb" }));
 app.use("/api", sameOrigin);
 app.use(attachSession);
-app.use("/uploads", express.static(UPLOAD_DIR, { fallthrough: false, maxAge: "1d" }));
+if (!IS_VERCEL) app.use("/uploads", express.static(UPLOAD_DIR, { fallthrough: false, maxAge: "1d" }));
 
-app.get("/api/app/availability", (req, res) => {
+app.get("/api/app/availability", asyncRoute(async (req, res) => {
   let size = 0;
   try { size = fs.statSync(path.join(__dirname, "public", "downloads", "school-library.apk")).size; }
   catch (error) { if (error.code !== "ENOENT") throw error; }
-  res.json({ available: size > 0, size, version: APP_VERSION });
+  res.json({
+    available: size > 0,
+    size,
+    version: APP_VERSION,
+    mediaStorage: IS_VERCEL && USE_BLOB_STORAGE ? "vercel-blob" : "local",
+  });
+}));
+app.post("/api/blob-upload", asyncRoute(async (req, res) => {
+  if (!USE_BLOB_STORAGE) return res.status(503).json({ error: "Vercel Blob is not connected to this deployment" });
+  const response = await handleUpload({
+    body: req.body,
+    request: req,
+    onBeforeGenerateToken: async (pathname, clientPayload) => {
+      const uploadToken = readBlobUploadToken(req.get("x-school-upload-token"));
+      if (!uploadToken || uploadToken.type !== clientPayload) throw new Error("Administrator upload authorization expired");
+      if (!["cover", "audio"].includes(clientPayload) || !pathname.startsWith(`${clientPayload}/`)) {
+        throw new Error("Invalid media upload");
+      }
+      const allowedContentTypes = Object.keys(mediaTypes).filter((type) => (
+        clientPayload === "cover" ? type.startsWith("image/") : type.startsWith("audio/")
+      ));
+      return {
+        allowedContentTypes,
+        maximumSizeInBytes: 20 * 1024 * 1024,
+        addRandomSuffix: true,
+        tokenPayload: JSON.stringify({ type: clientPayload }),
+      };
+    },
+  });
+  res.json(response);
+}));
+app.post("/api/blob-upload-token", requireAdmin, (req, res) => {
+  if (!USE_BLOB_STORAGE) return res.status(503).json({ error: "Vercel Blob is not connected to this deployment" });
+  if (!["cover", "audio"].includes(req.body?.type)) return res.status(400).json({ error: "Invalid media upload type" });
+  res.json({ token: createBlobUploadToken(req.body.type) });
 });
+app.post("/api/blob-delete", requireAdmin, asyncRoute(async (req, res) => {
+  if (!USE_BLOB_STORAGE) return res.status(503).json({ error: "Vercel Blob is not connected to this deployment" });
+  if (!isPublicBlobUrl(req.body?.url)) return res.status(400).json({ error: "Invalid media URL" });
+  await removeFile(req.body.url);
+  res.json({ ok: true });
+}));
 app.get("/downloads/school-library.apk", (req, res, next) => {
   const apkFile = path.join(__dirname, "public", "downloads", "school-library.apk");
   if (!fs.existsSync(apkFile)) return res.status(404).json({ error: "The Android app is not available yet" });
@@ -245,11 +337,11 @@ app.get("/downloads/school-library.apk", (req, res, next) => {
 });
 app.use(express.static(path.join(__dirname, "public"), { etag: true, maxAge: "1h" }));
 
-app.get("/api/books", (req, res) => {
+app.get("/api/books", asyncRoute(async (req, res) => {
   const page = parsePage(req);
   if (req.query.limit !== undefined || req.query.offset !== undefined) {
     if (!page) return res.status(400).json({ error: "Invalid page parameters" });
-    const result = store.listBooks({
+    const result = await store.listBooks({
       search: cleanText(req.query.search, 120),
       category: cleanText(req.query.category, 50),
       audioOnly: req.query.audioOnly === "1",
@@ -257,62 +349,59 @@ app.get("/api/books", (req, res) => {
     });
     return res.json({ items: result.books, total: result.total, limit: page.limit, offset: page.offset });
   }
-  res.json(store.allBooks());
-});
-app.get("/api/books/categories", (req, res) => res.json(store.categories()));
-app.post("/api/auth/register", limiter(5, 15 * 60 * 1000), async (req, res, next) => {
-  try {
-    const name = cleanText(req.body?.name, 60);
-    const phone = cleanText(req.body?.phone, 20);
-    const grade = cleanText(req.body?.grade, 20);
-    const password = req.body?.password;
-    if (name.length < 2) return res.status(400).json({ error: "Enter your full name" });
-    if (!phoneIsValid(phone)) return res.status(400).json({ error: "Enter a valid +998 phone number" });
-    if (typeof password !== "string" || password.length < 6 || password.length > 128) return res.status(400).json({ error: "Password must be 6-128 characters" });
-    if (store.userByPhone(phone)) return res.status(409).json({ error: "An account with this phone number already exists" });
-    const user = { id: uid(), name, phone, grade, passwordHash: await hashPassword(password), createdAt: Date.now() };
-    try { store.createUser(user); }
-    catch (error) {
-      if (error.code === "SQLITE_CONSTRAINT_UNIQUE") return res.status(409).json({ error: "An account with this phone number already exists" });
-      throw error;
-    }
-    const sessionUser = { id: user.id, role: "student", name: user.name, phone: user.phone, grade: user.grade };
-    createSession(req, res, sessionUser, true);
-    res.status(201).json({ user: sessionUser });
-  } catch (error) { next(error); }
-});
-app.post("/api/auth/login", limiter(8, 15 * 60 * 1000), async (req, res, next) => {
-  try {
-    const phone = cleanText(req.body?.phone, 20);
-    const password = req.body?.password;
-    if (!phoneIsValid(phone) || typeof password !== "string" || password.length > 128) return res.status(401).json({ error: "Wrong phone number or password" });
-    const user = store.userByPhone(phone);
-    if (!user || !(await verifyPassword(password, user.passwordHash))) return res.status(401).json({ error: "Wrong phone number or password" });
-    const sessionUser = { id: user.id, role: "student", name: user.name, phone: user.phone, grade: user.grade };
-    createSession(req, res, sessionUser, req.body?.stay === true);
-    res.json({ user: sessionUser });
-  } catch (error) { next(error); }
-});
-app.post("/api/admin/login", limiter(8, 15 * 60 * 1000), (req, res) => {
+  res.json(await store.allBooks());
+}));
+app.get("/api/books/categories", asyncRoute(async (req, res) => res.json(await store.categories())));
+app.post("/api/auth/register", limiter(5, 15 * 60 * 1000), asyncRoute(async (req, res) => {
+  const name = cleanText(req.body?.name, 60);
+  const phone = cleanText(req.body?.phone, 20);
+  const grade = cleanText(req.body?.grade, 20);
+  const password = req.body?.password;
+  if (name.length < 2) return res.status(400).json({ error: "Enter your full name" });
+  if (!phoneIsValid(phone)) return res.status(400).json({ error: "Enter a valid +998 phone number" });
+  if (typeof password !== "string" || password.length < 6 || password.length > 128) return res.status(400).json({ error: "Password must be 6-128 characters" });
+  if (await store.userByPhone(phone)) return res.status(409).json({ error: "An account with this phone number already exists" });
+  const user = { id: uid(), name, phone, grade, passwordHash: await hashPassword(password), createdAt: Date.now() };
+  try { await store.createUser(user); }
+  catch (error) {
+    if (["SQLITE_CONSTRAINT_UNIQUE", "23505"].includes(error.code)) return res.status(409).json({ error: "An account with this phone number already exists" });
+    throw error;
+  }
+  const sessionUser = { id: user.id, role: "student", name: user.name, phone: user.phone, grade: user.grade };
+  await createSession(req, res, sessionUser, true);
+  res.status(201).json({ user: sessionUser });
+}));
+app.post("/api/auth/login", limiter(8, 15 * 60 * 1000), asyncRoute(async (req, res) => {
+  const phone = cleanText(req.body?.phone, 20);
+  const password = req.body?.password;
+  if (!phoneIsValid(phone) || typeof password !== "string" || password.length > 128) return res.status(401).json({ error: "Wrong phone number or password" });
+  const user = await store.userByPhone(phone);
+  if (!user || !(await verifyPassword(password, user.passwordHash))) return res.status(401).json({ error: "Wrong phone number or password" });
+  const sessionUser = { id: user.id, role: "student", name: user.name, phone: user.phone, grade: user.grade };
+  await createSession(req, res, sessionUser, req.body?.stay === true);
+  res.json({ user: sessionUser });
+}));
+app.post("/api/admin/login", limiter(8, 15 * 60 * 1000), asyncRoute(async (req, res) => {
+  if (ADMIN_PASS.length < 12) return res.status(503).json({ error: "Administrator login is not configured" });
   const username = req.body?.username;
   const password = req.body?.password;
   if (typeof username !== "string" || typeof password !== "string" || !safeEqual(username, ADMIN_USER) || !safeEqual(password, ADMIN_PASS)) {
     return res.status(401).json({ error: "Wrong login or password" });
   }
   const sessionUser = { role: "admin", name: "Librarian" };
-  createSession(req, res, sessionUser, false);
+  await createSession(req, res, sessionUser, false);
   res.json({ user: sessionUser });
-});
+}));
 app.get("/api/auth/me", (req, res) => res.json({ user: req.user || null }));
-app.post("/api/auth/logout", requireAuth, (req, res) => {
-  store.deleteSession(req.sessionToken);
+app.post("/api/auth/logout", requireAuth, asyncRoute(async (req, res) => {
+  await store.deleteSession(req.sessionToken);
   clearSessionCookie(req, res);
   res.json({ ok: true });
-});
+}));
 
-app.post("/api/orders", requireStudent, limiter(10, 60 * 1000), (req, res) => {
+app.post("/api/orders", requireStudent, limiter(10, 60 * 1000), asyncRoute(async (req, res) => {
   const bookId = cleanText(req.body?.bookId, 80);
-  const book = store.getBook(bookId);
+  const book = await store.getBook(bookId);
   const days = Number(req.body?.days);
   if (!book) return res.status(400).json({ error: "Book not found" });
   if (!Number.isInteger(days) || days < 1 || days > 30) return res.status(400).json({ error: "Days must be 1-30" });
@@ -322,52 +411,65 @@ app.post("/api/orders", requireStudent, limiter(10, 60 * 1000), (req, res) => {
     id: uid(), userId: req.user.id, bookId, title: book.title, name: req.user.name,
     phone: req.user.phone, days, at, returnBy: at + days * 864e5, status: "new",
   };
-  const created = store.createOrder(order);
+  const created = await store.createOrder(order);
   if (!created) return res.status(409).json({ error: "This book is out of stock" });
   res.status(201).json({ ok: true, order: created });
-});
-app.get("/api/orders/mine", requireStudent, (req, res) => res.json(store.ordersForUser(req.user.id)));
-app.get("/api/orders", requireAdmin, (req, res) => res.json(store.listOrders({ search: cleanText(req.query.search, 120) })));
-app.patch("/api/orders/:id/status", requireAdmin, (req, res) => {
+}));
+app.get("/api/orders/mine", requireStudent, asyncRoute(async (req, res) => res.json(await store.ordersForUser(req.user.id))));
+app.get("/api/orders", requireAdmin, asyncRoute(async (req, res) => res.json(await store.listOrders({ search: cleanText(req.query.search, 120) }))));
+app.patch("/api/orders/:id/status", requireAdmin, asyncRoute(async (req, res) => {
   const status = req.body?.status;
   if (!["new", "taken", "returned"].includes(status)) return res.status(400).json({ error: "Invalid order status" });
-  const order = store.getOrder(req.params.id);
+  const order = await store.getOrder(req.params.id);
   if (!order) return res.status(404).json({ error: "Order not found" });
   if (order.status === "returned" && status !== "returned") return res.status(409).json({ error: "A returned order cannot be reopened" });
-  const updated = store.updateOrderStatus(order.id, status, status === "returned" ? Date.now() : null);
+  const updated = await store.updateOrderStatus(order.id, status, status === "returned" ? Date.now() : null);
   res.json({ ok: true, order: updated });
-});
-app.delete("/api/orders/:id", requireAdmin, (req, res) => {
-  if (!store.deleteOrder(req.params.id)) return res.status(404).json({ error: "Order not found" });
+}));
+app.delete("/api/orders/:id", requireAdmin, asyncRoute(async (req, res) => {
+  if (!await store.deleteOrder(req.params.id)) return res.status(404).json({ error: "Order not found" });
   res.json({ ok: true });
-});
+}));
 
-app.get("/api/admin/stats", requireAdmin, (req, res) => res.json(store.dashboardStats()));
-app.get("/api/admin/students", requireAdmin, (req, res) => res.json(store.listStudents()));
+app.get("/api/admin/stats", requireAdmin, asyncRoute(async (req, res) => res.json(await store.dashboardStats())));
+app.get("/api/admin/students", requireAdmin, asyncRoute(async (req, res) => res.json(await store.listStudents())));
 
 const bookUpload = upload.fields([{ name: "cover", maxCount: 1 }, { name: "audio", maxCount: 1 }]);
-app.post("/api/books", requireAdmin, bookUpload, (req, res, next) => {
+app.post("/api/books", requireAdmin, bookUpload, asyncRoute(async (req, res) => {
   const title = cleanText(req.body?.title, 120);
   const author = cleanText(req.body?.author, 80) || "Unknown";
   const category = cleanText(req.body?.category, 50) || "Boshqa";
   const copies = parseCopies(req.body?.copies, 1);
   if (!title || copies === null) {
-    removeUploadedFiles(req.files);
+    await removeUploadedFiles(req.files);
     return res.status(400).json({ error: !title ? "Title required" : "Copies must be a whole number from 0 to 10000" });
   }
   const files = req.files || {};
-  const book = {
-    id: uid(), title, author, category, copies, available: copies, added: Date.now(),
-    coverUrl: files.cover ? `/uploads/${files.cover[0].filename}` : null,
-    audioUrl: files.audio ? `/uploads/${files.audio[0].filename}` : null,
-  };
-  try { res.status(201).json(store.createBook(book)); }
-  catch (error) { removeUploadedFiles(req.files); next(error); }
-});
-app.put("/api/books/:id", requireAdmin, bookUpload, (req, res, next) => {
-  const previous = store.getBook(req.params.id);
+  const requestedUrls = [req.body?.coverUrl, req.body?.audioUrl].filter(Boolean);
+  if (IS_VERCEL && requestedUrls.some((url) => !isPublicBlobUrl(url))) {
+    return res.status(400).json({ error: "Book media must use a Vercel Blob URL" });
+  }
+  let coverUrl;
+  let audioUrl;
+  try {
+    coverUrl = files.cover ? await storeUploadedFile(files.cover[0], "cover") : (IS_VERCEL ? req.body?.coverUrl || null : null);
+    audioUrl = files.audio ? await storeUploadedFile(files.audio[0], "audio") : (IS_VERCEL ? req.body?.audioUrl || null : null);
+    const book = {
+      id: uid(), title, author, category, copies, available: copies, added: Date.now(), coverUrl, audioUrl,
+    };
+    res.status(201).json(await store.createBook(book));
+  } catch (error) {
+    await removeUploadedFiles(files);
+    if (IS_VERCEL) {
+      for (const url of [coverUrl, audioUrl].filter(isPublicBlobUrl)) await removeFile(url);
+    }
+    throw error;
+  }
+}));
+app.put("/api/books/:id", requireAdmin, bookUpload, asyncRoute(async (req, res) => {
+  const previous = await store.getBook(req.params.id);
   if (!previous) {
-    removeUploadedFiles(req.files);
+    await removeUploadedFiles(req.files);
     return res.status(404).json({ error: "Book not found" });
   }
   const title = req.body?.title === undefined ? previous.title : cleanText(req.body.title, 120);
@@ -375,47 +477,65 @@ app.put("/api/books/:id", requireAdmin, bookUpload, (req, res, next) => {
   const category = req.body?.category === undefined ? previous.category : (cleanText(req.body.category, 50) || "Boshqa");
   const copies = parseCopies(req.body?.copies, previous.copies);
   if (!title || copies === null) {
-    removeUploadedFiles(req.files);
+    await removeUploadedFiles(req.files);
     return res.status(400).json({ error: !title ? "Title required" : "Copies must be a whole number from 0 to 10000" });
   }
   const activeOrders = previous.copies - previous.available;
   if (copies < activeOrders) {
-    removeUploadedFiles(req.files);
+    await removeUploadedFiles(req.files);
     return res.status(409).json({ error: "Copies cannot be lower than the number of books currently checked out" });
   }
   const files = req.files || {};
-  const coverUrl = files.cover ? `/uploads/${files.cover[0].filename}` : previous.coverUrl;
-  const audioUrl = files.audio ? `/uploads/${files.audio[0].filename}` : previous.audioUrl;
+  const requestedUrls = [req.body?.coverUrl, req.body?.audioUrl].filter(Boolean);
+  if (IS_VERCEL && requestedUrls.some((url) => !isPublicBlobUrl(url))) {
+    return res.status(400).json({ error: "Book media must use a Vercel Blob URL" });
+  }
+  let coverUrl;
+  let audioUrl;
   try {
-    const updated = store.updateBook({ ...previous, id: previous.id, title, author, category, copies, available: copies - activeOrders, coverUrl, audioUrl });
-    if (files.cover) removeFile(previous.coverUrl);
-    if (files.audio) removeFile(previous.audioUrl);
+    coverUrl = files.cover ? await storeUploadedFile(files.cover[0], "cover") : (IS_VERCEL ? req.body?.coverUrl || previous.coverUrl : previous.coverUrl);
+    audioUrl = files.audio ? await storeUploadedFile(files.audio[0], "audio") : (IS_VERCEL ? req.body?.audioUrl || previous.audioUrl : previous.audioUrl);
+    const updated = await store.updateBook({ ...previous, id: previous.id, title, author, category, copies, available: copies - activeOrders, coverUrl, audioUrl });
+    if (coverUrl !== previous.coverUrl) await removeFile(previous.coverUrl);
+    if (audioUrl !== previous.audioUrl) await removeFile(previous.audioUrl);
     res.json(updated);
   } catch (error) {
-    removeUploadedFiles(req.files);
-    next(error);
+    await removeUploadedFiles(files);
+    if (IS_VERCEL) {
+      for (const url of [coverUrl !== previous.coverUrl ? coverUrl : null, audioUrl !== previous.audioUrl ? audioUrl : null].filter(isPublicBlobUrl)) {
+        await removeFile(url);
+      }
+    }
+    throw error;
   }
-});
-app.delete("/api/books/:id", requireAdmin, (req, res) => {
-  const book = store.deleteBook(req.params.id);
+}));
+app.delete("/api/books/:id", requireAdmin, asyncRoute(async (req, res) => {
+  const book = await store.deleteBook(req.params.id);
   if (!book) return res.status(404).json({ error: "Book not found" });
-  removeFile(book.coverUrl);
-  removeFile(book.audioUrl);
+  await removeFile(book.coverUrl);
+  await removeFile(book.audioUrl);
   res.json({ ok: true });
-});
+}));
 
 app.use("/api", (req, res) => res.status(404).json({ error: "API route not found" }));
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
-  try { removeUploadedFiles(req.files); } catch (cleanupError) { console.error("Failed to remove rejected upload:", cleanupError.message); }
   const status = error instanceof multer.MulterError ? 400 : (error.status || 400);
-  res.status(status).json({ error: error.message || "Request failed" });
+  removeUploadedFiles(req.files).then(() => {
+    res.status(status).json({ error: error.message || "Request failed" });
+  }).catch((cleanupError) => {
+    console.error("Failed to remove rejected upload:", cleanupError.message);
+    res.status(500).json({ error: "Request failed and uploaded media cleanup failed" });
+  });
 });
 
-const server = app.listen(PORT, () => console.log(`School library running at http://localhost:${PORT}`));
-for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.on(signal, () => server.close(() => {
-    store.close();
-    process.exit(0);
-  }));
+module.exports = app;
+if (!IS_VERCEL) {
+  const server = app.listen(PORT, () => console.log(`School library running at http://localhost:${PORT}`));
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.on(signal, () => server.close(async () => {
+      await store.close();
+      process.exit(0);
+    }));
+  }
 }

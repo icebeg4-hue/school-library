@@ -116,7 +116,7 @@ const copy = {
 const state = {
   books: [], orders: [], me: null, activeView: "books", currentBook: null,
   activeCategory: "all", audioOnly: false, language: localStorage.getItem("library-language") || "uz",
-  installPrompt: null, downloadInfo: null, loadingBooks: true, adminTimer: null,
+  installPrompt: null, downloadInfo: null, mediaStorage: "local", loadingBooks: true, adminTimer: null,
   bookOffset: 0, bookTotal: 0, pageSize: 16, categories: [], currentEditId: null, stats: null,
 };
 const API_BASE_URL = String(window.SCHOOL_LIBRARY_API_BASE_URL || "").replace(/\/+$/, "");
@@ -437,6 +437,7 @@ function closeModal(modal) {
 async function loadDownloadInfo() {
   try {
     state.downloadInfo = await api("/api/app/availability");
+    state.mediaStorage = state.downloadInfo.mediaStorage || "local";
     $$("[data-download-meta]").forEach((node) => {
       node.textContent = state.downloadInfo.available
         ? t("downloadSize", { version: state.downloadInfo.version, size: formatBytes(state.downloadInfo.size) })
@@ -449,6 +450,22 @@ async function loadDownloadInfo() {
 function formatBytes(bytes) {
   if (!bytes) return "APK";
   return bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+async function uploadMedia(file, type) {
+  if (!window.schoolLibraryBlobUpload?.upload) throw new Error("Cloud upload is not ready. Refresh and try again.");
+  const authorization = await api("/api/blob-upload-token", { method: "POST", json: { type } });
+  return window.schoolLibraryBlobUpload.upload(`${type}/${file.name}`, file, {
+    access: "public",
+    handleUploadUrl: apiUrl("/api/blob-upload"),
+    clientPayload: type,
+    headers: { "x-school-upload-token": authorization.token },
+  });
+}
+async function discardUploadedMedia(urls) {
+  for (const url of urls) {
+    try { await api("/api/blob-delete", { method: "POST", json: { url } }); }
+    catch (error) { console.error("Could not clean up an unused book upload:", error.message); }
+  }
 }
 function isAndroid() { return /Android/i.test(navigator.userAgent) || Boolean(window.Capacitor?.getPlatform?.() === "android"); }
 function isAppleMobile() { return /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); }
@@ -772,35 +789,74 @@ async function addBook(event) {
   event.preventDefault();
   const form = event.currentTarget;
   const fields = new FormData(form);
-  fields.delete("cover"); fields.delete("audio");
   const cover = $("input[name=cover]", form).files[0];
   const audio = $("input[name=audio]", form).files[0];
-  if (cover) fields.append("cover", cover);
-  if (audio) fields.append("audio", audio);
   const button = $("button[type=submit]", form);
   button.disabled = true;
+  const uploaded = [];
   try {
-    await api("/api/books", { method: "POST", body: fields });
+    if (state.mediaStorage === "vercel-blob") {
+      const coverBlob = cover ? await uploadMedia(cover, "cover") : null;
+      if (coverBlob) uploaded.push(coverBlob.url);
+      const audioBlob = audio ? await uploadMedia(audio, "audio") : null;
+      if (audioBlob) uploaded.push(audioBlob.url);
+      const book = Object.fromEntries(fields.entries());
+      delete book.cover;
+      delete book.audio;
+      await api("/api/books", {
+        method: "POST",
+        json: { ...book, coverUrl: coverBlob?.url || null, audioUrl: audioBlob?.url || null },
+      });
+    } else {
+      fields.delete("cover");
+      fields.delete("audio");
+      if (cover) fields.append("cover", cover);
+      if (audio) fields.append("audio", audio);
+      await api("/api/books", { method: "POST", body: fields });
+    }
     form.reset();
     toast(t("bookAdded"));
     await loadBooks();
-  } catch (error) { toast(error.message, true); }
+  } catch (error) {
+    if (state.mediaStorage === "vercel-blob") await discardUploadedMedia(uploaded);
+    toast(error.message, true);
+  }
   finally { button.disabled = false; }
 }
 async function editBook(event) {
   event.preventDefault();
   const form = event.currentTarget;
   const fields = new FormData(form);
-  for (const name of ["cover", "audio"]) if (!form.elements[name].files.length) fields.delete(name);
+  const cover = form.elements.cover.files[0];
+  const audio = form.elements.audio.files[0];
   const submit = $("button[type=submit]", form);
   submit.disabled = true;
   $(".form-error", form).textContent = "";
+  const uploaded = [];
   try {
-    await api(`/api/books/${encodeURIComponent(state.currentEditId)}`, { method: "PUT", body: fields });
+    if (state.mediaStorage === "vercel-blob") {
+      const coverBlob = cover ? await uploadMedia(cover, "cover") : null;
+      if (coverBlob) uploaded.push(coverBlob.url);
+      const audioBlob = audio ? await uploadMedia(audio, "audio") : null;
+      if (audioBlob) uploaded.push(audioBlob.url);
+      const book = Object.fromEntries(fields.entries());
+      delete book.cover;
+      delete book.audio;
+      await api(`/api/books/${encodeURIComponent(state.currentEditId)}`, {
+        method: "PUT",
+        json: { ...book, ...(coverBlob ? { coverUrl: coverBlob.url } : {}), ...(audioBlob ? { audioUrl: audioBlob.url } : {}) },
+      });
+    } else {
+      for (const name of ["cover", "audio"]) if (!form.elements[name].files.length) fields.delete(name);
+      await api(`/api/books/${encodeURIComponent(state.currentEditId)}`, { method: "PUT", body: fields });
+    }
     closeModal($("#editBookModal"));
     toast("Kitob ma'lumotlari saqlandi");
     await loadBooks();
-  } catch (error) { $(".form-error", form).textContent = error.message; }
+  } catch (error) {
+    if (state.mediaStorage === "vercel-blob") await discardUploadedMedia(uploaded);
+    $(".form-error", form).textContent = error.message;
+  }
   finally { submit.disabled = false; }
 }
 function installBindings() {

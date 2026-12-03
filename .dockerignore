@@ -5,3 +5,4 @@ npm-debug.log
 android
 data
 uploads
+public/blob-upload.js

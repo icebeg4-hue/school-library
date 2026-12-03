@@ -11,3 +11,4 @@ android/local.properties
 android/keystore.properties
 *.jks
 *.keystore
+public/blob-upload.js

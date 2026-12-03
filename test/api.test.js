@@ -33,6 +33,7 @@ async function startServer() {
       PORT: String(port),
       ADMIN_USER: "test-admin",
       ADMIN_PASS: "ApiTestPassword#123",
+      BLOB_READ_WRITE_TOKEN: "test-blob-read-write-token",
       DATA_DIR: dataDir,
       UPLOAD_DIR: uploadDir,
       CORS_ORIGINS: "https://localhost",
@@ -97,6 +98,8 @@ require("node:test").test("migrates the JSON library and secures student/admin o
   assert.equal(result.response.status, 200);
   const shell = await request("/manifest.webmanifest");
   assert.equal(shell.response.status, 200);
+  const blobUploader = await request("/blob-upload.js");
+  assert.equal(blobUploader.response.status, 200);
   const paged = await request("/api/books?limit=1&offset=0");
   assert.equal(paged.response.status, 200);
   assert.equal(paged.data.total, 1);
@@ -129,6 +132,19 @@ require("node:test").test("migrates the JSON library and secures student/admin o
   assert.equal(adminLogin.response.status, 200);
   const adminCookie = cookieFrom(adminLogin);
   assert.equal(adminLogin.data.user.role, "admin");
+  assert.equal((await request("/api/blob-upload-token", {
+    method: "POST", cookie: studentCookie, json: { type: "cover" },
+  })).response.status, 401);
+  const blobToken = await request("/api/blob-upload-token", {
+    method: "POST", cookie: adminCookie, json: { type: "cover" },
+  });
+  assert.equal(blobToken.response.status, 200);
+  const tokenPayload = JSON.parse(Buffer.from(blobToken.data.token.split(".")[0], "base64url").toString("utf8"));
+  assert.equal(tokenPayload.type, "cover");
+  assert.ok(tokenPayload.expiresAt > Date.now());
+  assert.equal((await request("/api/blob-upload-token", {
+    method: "POST", cookie: adminCookie, json: { type: "document" },
+  })).response.status, 400);
   assert.equal((await request("/api/admin/stats", { cookie: studentCookie })).response.status, 401);
 
   const newBook = new FormData();

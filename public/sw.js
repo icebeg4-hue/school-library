@@ -3,6 +3,7 @@ const APP_SHELL = [
   "/",
   "/index.html",
   "/style.css",
+  "/blob-upload.js",
   "/app.js",
   "/config.js",
   "/manifest.webmanifest",

@@ -1,3 +1,6 @@
+if (process.env.POSTGRES_URL || process.env.DATABASE_URL || process.env.VERCEL) {
+  module.exports = require("./postgres-store");
+} else {
 const Database = require("better-sqlite3");
 const fs = require("fs");
 const path = require("path");
@@ -278,3 +281,4 @@ const store = {
 };
 
 module.exports = store;
+}
