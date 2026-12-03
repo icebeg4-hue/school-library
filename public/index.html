@@ -139,7 +139,7 @@
     </section>
 
     <section class="view" id="adminView" aria-labelledby="adminTitle">
-      <div class="section-heading page-heading"><div><p class="eyebrow">KUTUBXONACHI HUDUDI</p><h1 id="adminTitle">Admin paneli</h1></div><span class="admin-chip">ADMIN</span></div>
+      <div class="section-heading page-heading"><div><p class="eyebrow">KUTUBXONACHI HUDUDI</p><h1 id="adminTitle">Admin paneli</h1></div><div class="admin-heading-actions"><button type="button" class="button button-dark" id="adminAddBookShortcut">+ Kitob qo'shish</button><span class="admin-chip">ADMIN</span></div></div>
       <div class="stats-grid" id="adminStats" aria-live="polite"></div>
       <div class="weekly-card" id="weeklyChartCard"><div class="weekly-head"><div><p class="eyebrow">OXIRGI 7 KUN</p><h2>Buyurtmalar faolligi</h2></div><span class="chart-total" id="weekTotal">0</span></div><div class="weekly-chart" id="weeklyChart" aria-label="Kunlar bo'yicha buyurtmalar grafigi"></div></div>
       <div class="admin-tabs"><button class="admin-tab active" data-admin-tab="orders">Buyurtmalar</button><button class="admin-tab" data-admin-tab="catalog">Kitoblar katalogi</button><button class="admin-tab" data-admin-tab="students">O'quvchilar</button></div>
@@ -154,7 +154,7 @@
           <h2>Yangi kitob qo'shish</h2>
           <div class="form-columns"><label class="field"><span>Nomi</span><input name="title" placeholder=" " maxlength="120" required></label><label class="field"><span>Muallif</span><input name="author" placeholder=" " maxlength="80"></label></div>
           <div class="form-columns"><label class="field"><span>Kategoriya</span><input name="category" placeholder=" " maxlength="50"></label><label class="field"><span>Nusxalar soni</span><input name="copies" type="number" min="0" max="10000" value="1" required></label></div>
-          <div class="form-columns"><label class="field"><span>Muqova (ixtiyoriy)</span><input name="cover" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label><label class="field"><span>Audio (ixtiyoriy)</span><input name="audio" type="file" accept="audio/mpeg,audio/mp4,audio/wav,audio/ogg,audio/webm"></label></div>
+          <div class="form-columns"><label class="field"><span>Muqova (ixtiyoriy)</span><input name="cover" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label><label class="field"><span>Audio fayl — MP3, M4A, WAV, OGG, WEBM (ixtiyoriy)</span><input name="audio" type="file" accept="audio/mpeg,audio/mp4,audio/x-m4a,audio/wav,audio/x-wav,audio/ogg,audio/webm"></label></div>
           <button class="button button-dark" type="submit">Kitob qo'shish</button>
         </form>
         <div class="table-scroll"><table><thead><tr><th>Kitob</th><th>Muallif</th><th>Kategoriya</th><th>Nusxalar</th><th>Media</th><th></th></tr></thead><tbody id="catalogRows"></tbody></table></div>
@@ -205,7 +205,7 @@
         <label class="field"><span>Kategoriya</span><input name="category" placeholder=" " maxlength="50" required></label>
         <label class="field"><span>Nusxalar soni</span><input name="copies" type="number" min="0" max="10000" required></label>
         <label class="field"><span>Yangi muqova (ixtiyoriy)</span><input name="cover" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label>
-        <label class="field"><span>Yangi audio (ixtiyoriy)</span><input name="audio" type="file" accept="audio/mpeg,audio/mp4,audio/wav,audio/ogg,audio/webm"></label>
+        <label class="field"><span>Yangi audio — MP3, M4A, WAV, OGG, WEBM (ixtiyoriy)</span><input name="audio" type="file" accept="audio/mpeg,audio/mp4,audio/x-m4a,audio/wav,audio/x-wav,audio/ogg,audio/webm"></label>
         <p class="form-error" aria-live="polite"></p><button class="button button-dark button-wide" type="submit">Saqlash</button>
       </form>
     </section>

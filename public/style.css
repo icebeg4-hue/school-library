@@ -147,6 +147,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .empty-illustration { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 15px; background: var(--green-soft); color: var(--green); font-size: 24px; }
 .page-heading { align-items: center; margin: 23px 0 23px; }
 .page-heading h1 { font-size: 34px; }
+.admin-heading-actions { display: flex; align-items: center; gap: 10px; }
+.admin-heading-actions .button { white-space: nowrap; }
 .section-lead { margin: 9px 0 0; color: var(--muted); font-size: 12px; }
 .profile-layout { display: grid; grid-template-columns: minmax(220px, .82fr) minmax(330px, 1fr); gap: 18px; align-items: stretch; }
 .profile-intro { position: relative; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; min-height: 315px; overflow: hidden; padding: 32px; border-radius: 22px; background: var(--forest); color: #f3f4e9; }
@@ -331,6 +333,7 @@ tr:last-child td { border-bottom: 0; }
   .book-card-action { font-size: 9px; }
   .skeleton-book { padding: 7px; }.skeleton-book div { height: clamp(138px, 44vw, 185px); }
   .page-heading { margin: 17px 0 19px; }.page-heading h1 { font-size: 30px; }
+  .admin-heading-actions { gap: 6px; }.admin-heading-actions .button { min-height: 38px; padding: 0 10px; font-size: 10px; }
   .profile-layout { grid-template-columns: 1fr; gap: 12px; }
   .admin-entry { grid-column: 1; justify-self: center; margin-top: -6px; }
   .profile-intro { min-height: 195px; padding: 22px; border-radius: 19px; }

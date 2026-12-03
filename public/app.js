@@ -869,6 +869,12 @@ function installBindings() {
   $("#bookSheet").addEventListener("click", (event) => { if (event.target === $("#bookSheet")) closeSheet(); });
   $("#adminOpen").addEventListener("click", () => showModal("#adminLoginModal"));
   $("#adminOpenProfile").addEventListener("click", () => showModal("#adminLoginModal"));
+  $("#adminAddBookShortcut").addEventListener("click", () => {
+    setAdminTab("catalog");
+    const form = $("#addBookForm");
+    form.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+    form.elements.title.focus({ preventScroll: true });
+  });
   $("#logoutButton").addEventListener("click", logout);
   let searchTimer;
   $("#searchInput").addEventListener("input", () => {
