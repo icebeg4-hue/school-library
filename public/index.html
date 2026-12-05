@@ -154,7 +154,7 @@
       <div class="section-heading page-heading admin-page-heading"><div><p class="eyebrow">KUTUBXONACHI HUDUDI</p><h1 id="adminTitle">Admin paneli</h1></div><div class="admin-heading-actions"><button type="button" class="button button-dark" id="adminAddBookShortcut">+ Kitob qo'shish</button><span class="admin-chip">ADMIN</span></div></div>
       <div class="stats-grid" id="adminStats" aria-live="polite"></div>
       <div class="weekly-card" id="weeklyChartCard"><div class="weekly-head"><div><p class="eyebrow">OXIRGI 7 KUN</p><h2>Buyurtmalar faolligi</h2></div><span class="chart-total" id="weekTotal">0</span></div><div class="weekly-chart" id="weeklyChart" aria-label="Kunlar bo'yicha buyurtmalar grafigi"></div></div>
-      <div class="admin-tabs"><button class="admin-tab active" data-admin-tab="orders">Buyurtmalar</button><button class="admin-tab" data-admin-tab="catalog">Kitoblar katalogi</button><button class="admin-tab" data-admin-tab="students">O'quvchilar</button></div>
+      <div class="admin-tabs"><button class="admin-tab active" data-admin-tab="orders">Buyurtmalar</button><button class="admin-tab" data-admin-tab="catalog">Kitoblar katalogi</button><button class="admin-tab" data-admin-tab="quiz">Quizlar</button><button class="admin-tab" data-admin-tab="students">O'quvchilar</button></div>
       <div class="admin-pane" id="adminOrdersPane">
         <div class="admin-toolbar"><h2>Buyurtmalar</h2><button class="button button-outline export-button" id="exportOrders">CSV eksport</button></div>
         <label class="search-box admin-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 5 5"></path></svg><input id="orderSearch" type="search" placeholder="Ism, telefon yoki kitob bo'yicha qidirish"></label>
@@ -177,6 +177,20 @@
       <div class="admin-pane hide" id="adminStudentsPane">
         <div class="admin-toolbar"><h2>Ro'yxatdan o'tgan o'quvchilar</h2></div>
         <div class="table-scroll"><table><thead><tr><th>O'quvchi</th><th>Telefon</th><th>Sinf</th><th>Buyurtmalar</th><th>Faol</th></tr></thead><tbody id="studentRows"></tbody></table></div>
+      </div>
+      <div class="admin-pane hide" id="adminQuizPane">
+        <div class="admin-toolbar"><h2>Kitob quizini sozlash</h2></div>
+        <form id="quizAdminForm" class="admin-add-form">
+          <label class="field"><span>Kitob</span><select name="bookId" id="quizBookSelect" required></select></label>
+          <div class="form-columns">
+            <label class="field"><span>O‘tish foizi (%)</span><input name="passMark" type="number" min="1" max="100" value="70" required></label>
+            <label class="field"><span>Vaqt (daqiqa, 0 — cheksiz)</span><input name="timeLimit" type="number" min="0" max="180" value="0" required></label>
+            <label class="field"><span>Jami urinish</span><input name="maxAttempts" type="number" min="1" max="10" value="3" required></label>
+          </div>
+          <div id="quizQuestionEditor" class="quiz-question-editor"></div>
+          <p class="form-error" aria-live="polite"></p>
+          <button class="button button-dark button-wide" type="submit">30 ta savolni saqlash</button>
+        </form>
       </div>
     </section>
   </main>
@@ -227,6 +241,19 @@
         <label class="field"><span>Yangi audio — MP3, M4A, WAV, OGG, WEBM (ixtiyoriy)</span><input name="audio" type="file" accept="audio/mpeg,audio/mp4,audio/x-m4a,audio/wav,audio/x-wav,audio/ogg,audio/webm"></label>
         <label class="field"><span>Yangi virtual PDF (ixtiyoriy)</span><input name="pdf" type="file" accept="application/pdf"></label>
         <p class="form-error" aria-live="polite"></p><button class="button button-dark button-wide" type="submit">Saqlash</button>
+      </form>
+    </section>
+  </div>
+  <div class="modal-backdrop" id="quizModal" aria-hidden="true">
+    <section class="dialog-card quiz-dialog" role="dialog" aria-modal="true" aria-labelledby="quizTitle">
+      <button class="dialog-close" data-close-modal aria-label="Yopish">×</button>
+      <p class="eyebrow">KITOBNI TUGATISH</p>
+      <h2 id="quizTitle">Quiz</h2>
+      <div class="quiz-meta" id="quizMeta"></div>
+      <form id="studentQuizForm">
+        <div id="studentQuizQuestions"></div>
+        <p class="form-error" aria-live="polite"></p>
+        <button class="button button-dark button-wide" type="submit">Quizni topshirish</button>
       </form>
     </section>
   </div>

@@ -44,6 +44,12 @@ if (postgresUrl) {
     startBorrow: reject,
     activeBorrow: reject,
     saveBorrowProgress: reject,
+    saveQuiz: reject,
+    quizConfig: reject,
+    quizQuestions: reject,
+    quizAttemptCount: reject,
+    recordQuizAttempt: reject,
+    markFinished: reject,
     close: () => {},
   };
 } else {
@@ -103,6 +109,37 @@ db.exec(`
     last_page INTEGER NOT NULL DEFAULT 1,
     progress INTEGER NOT NULL DEFAULT 0,
     UNIQUE(user_id, book_id)
+  );
+  CREATE TABLE IF NOT EXISTS quizzes (
+    book_id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+    pass_mark INTEGER NOT NULL DEFAULT 70,
+    time_limit INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 3
+  );
+  CREATE TABLE IF NOT EXISTS quiz_questions (
+    id TEXT PRIMARY KEY,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    question TEXT NOT NULL,
+    option_a TEXT NOT NULL,
+    option_b TEXT NOT NULL,
+    option_c TEXT NOT NULL,
+    option_d TEXT NOT NULL,
+    correct_option INTEGER NOT NULL CHECK (correct_option BETWEEN 0 AND 3),
+    position INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS quiz_attempts (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    score INTEGER NOT NULL,
+    passed INTEGER NOT NULL DEFAULT 0,
+    attempted_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS finished_books (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    finished_at INTEGER NOT NULL,
+    PRIMARY KEY(user_id, book_id)
   );
   CREATE TABLE IF NOT EXISTS orders (
     id TEXT PRIMARY KEY,
@@ -355,6 +392,35 @@ const store = {
     `).get(Date.now());
     return { totalBooks: row.total_books, activeOrders: row.active_orders, overdue: row.overdue, students: row.students, weeklyOrders: weeklyStats() };
   },
+  saveQuiz: (bookId, config, questions) => db.transaction(() => {
+    db.prepare(`
+      INSERT INTO quizzes (book_id, pass_mark, time_limit, max_attempts)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(book_id) DO UPDATE SET pass_mark=excluded.pass_mark,
+        time_limit=excluded.time_limit, max_attempts=excluded.max_attempts
+    `).run(bookId, config.passMark, config.timeLimit, config.maxAttempts);
+    db.prepare("DELETE FROM quiz_questions WHERE book_id=?").run(bookId);
+    const insert = db.prepare(`
+      INSERT INTO quiz_questions (id, book_id, question, option_a, option_b, option_c, option_d, correct_option, position)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    questions.forEach((item, index) => insert.run(`${bookId}-${index + 1}`, bookId, item.question, item.options[0], item.options[1], item.options[2], item.options[3], item.correct, index + 1));
+  })(),
+  quizConfig: (bookId) => {
+    const row = db.prepare("SELECT * FROM quizzes WHERE book_id=?").get(bookId);
+    return row ? { bookId: row.book_id, passMark: row.pass_mark, timeLimit: row.time_limit, maxAttempts: row.max_attempts } : null;
+  },
+  quizQuestions: (bookId) => db.prepare("SELECT * FROM quiz_questions WHERE book_id=? ORDER BY position").all(bookId).map((row) => ({
+    id: row.id, question: row.question, options: [row.option_a, row.option_b, row.option_c, row.option_d], correct: row.correct_option, position: row.position,
+  })),
+  quizAttemptCount: (userId, bookId) => db.prepare("SELECT COUNT(*) AS count FROM quiz_attempts WHERE user_id=? AND book_id=?").get(userId, bookId).count,
+  recordQuizAttempt: (attempt) => db.prepare(`
+    INSERT INTO quiz_attempts (id, user_id, book_id, score, passed, attempted_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(attempt.id, attempt.userId, attempt.bookId, attempt.score, attempt.passed ? 1 : 0, attempt.attemptedAt),
+  markFinished: (userId, bookId, finishedAt) => db.prepare(`
+    INSERT OR IGNORE INTO finished_books (user_id, book_id, finished_at) VALUES (?, ?, ?)
+  `).run(userId, bookId, finishedAt),
   startBorrow: (borrow) => {
     db.prepare(`
       INSERT INTO borrows (id, user_id, book_id, started_at, end_at, last_page, progress)

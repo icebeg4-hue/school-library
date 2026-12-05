@@ -52,6 +52,37 @@ const schema = `
     progress INTEGER NOT NULL DEFAULT 0,
     UNIQUE(user_id, book_id)
   );
+  CREATE TABLE IF NOT EXISTS quizzes (
+    book_id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+    pass_mark INTEGER NOT NULL DEFAULT 70,
+    time_limit INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 3
+  );
+  CREATE TABLE IF NOT EXISTS quiz_questions (
+    id TEXT PRIMARY KEY,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    question TEXT NOT NULL,
+    option_a TEXT NOT NULL,
+    option_b TEXT NOT NULL,
+    option_c TEXT NOT NULL,
+    option_d TEXT NOT NULL,
+    correct_option INTEGER NOT NULL CHECK (correct_option BETWEEN 0 AND 3),
+    position INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS quiz_attempts (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    score INTEGER NOT NULL,
+    passed BOOLEAN NOT NULL DEFAULT FALSE,
+    attempted_at BIGINT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS finished_books (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    finished_at BIGINT NOT NULL,
+    PRIMARY KEY(user_id, book_id)
+  );
   CREATE TABLE IF NOT EXISTS orders (
     id TEXT PRIMARY KEY,
     user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
@@ -316,6 +347,48 @@ const store = {
       totalBooks: row.total_books, activeOrders: row.active_orders,
       overdue: row.overdue, students: row.students, weeklyOrders: ordersByDay,
     };
+  },
+  saveQuiz: async (bookId, config, questions) => transaction(async (client) => {
+    await client.query(`
+      INSERT INTO quizzes (book_id, pass_mark, time_limit, max_attempts)
+      VALUES ($1, $2, $3, $4)
+      ON CONFLICT(book_id) DO UPDATE SET pass_mark=EXCLUDED.pass_mark,
+        time_limit=EXCLUDED.time_limit, max_attempts=EXCLUDED.max_attempts
+    `, [bookId, config.passMark, config.timeLimit, config.maxAttempts]);
+    await client.query("DELETE FROM quiz_questions WHERE book_id=$1", [bookId]);
+    for (let index = 0; index < questions.length; index += 1) {
+      const item = questions[index];
+      await client.query(`
+        INSERT INTO quiz_questions (id, book_id, question, option_a, option_b, option_c, option_d, correct_option, position)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      `, [`${bookId}-${index + 1}`, bookId, item.question, item.options[0], item.options[1], item.options[2], item.options[3], item.correct, index + 1]);
+    }
+  }),
+  quizConfig: async (bookId) => {
+    const result = await query("SELECT * FROM quizzes WHERE book_id=$1", [bookId]);
+    const row = result.rows[0];
+    return row ? { bookId: row.book_id, passMark: row.pass_mark, timeLimit: row.time_limit, maxAttempts: row.max_attempts } : null;
+  },
+  quizQuestions: async (bookId) => {
+    const result = await query("SELECT * FROM quiz_questions WHERE book_id=$1 ORDER BY position", [bookId]);
+    return result.rows.map((row) => ({
+      id: row.id, question: row.question,
+      options: [row.option_a, row.option_b, row.option_c, row.option_d],
+      correct: row.correct_option, position: row.position,
+    }));
+  },
+  quizAttemptCount: async (userId, bookId) => {
+    const result = await query("SELECT COUNT(*)::int AS count FROM quiz_attempts WHERE user_id=$1 AND book_id=$2", [userId, bookId]);
+    return result.rows[0].count;
+  },
+  recordQuizAttempt: async (attempt) => {
+    await query(`
+      INSERT INTO quiz_attempts (id, user_id, book_id, score, passed, attempted_at)
+      VALUES ($1, $2, $3, $4, $5, $6)
+    `, [attempt.id, attempt.userId, attempt.bookId, attempt.score, attempt.passed, attempt.attemptedAt]);
+  },
+  markFinished: async (userId, bookId, finishedAt) => {
+    await query("INSERT INTO finished_books (user_id, book_id, finished_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [userId, bookId, finishedAt]);
   },
   startBorrow: async (borrow) => {
     await query(`

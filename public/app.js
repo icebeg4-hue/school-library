@@ -124,6 +124,7 @@ const state = {
   activeCategory: "all", audioOnly: false, language: localStorage.getItem("library-language") || "uz",
   installPrompt: null, downloadInfo: null, mediaStorage: "local", loadingBooks: true, adminTimer: null,
   bookOffset: 0, bookTotal: 0, pageSize: 16, categories: [], currentEditId: null, stats: null,
+  quizBookId: null,
 };
 const API_BASE_URL = String(window.SCHOOL_LIBRARY_API_BASE_URL || "").replace(/\/+$/, "");
 const apiUrl = (url) => `${API_BASE_URL}${url}`;
@@ -203,8 +204,10 @@ function setAdminTab(tab) {
   $$(".admin-tab").forEach((button) => button.classList.toggle("active", button.dataset.adminTab === tab));
   $("#adminOrdersPane").classList.toggle("hide", tab !== "orders");
   $("#adminCatalogPane").classList.toggle("hide", tab !== "catalog");
+  $("#adminQuizPane").classList.toggle("hide", tab !== "quiz");
   $("#adminStudentsPane").classList.toggle("hide", tab !== "students");
   if (tab === "students") loadAdminStudents();
+  if (tab === "quiz") loadQuizEditor();
 }
 function categoryName(book) { return (book.category || "").trim() || (state.language === "en" ? "General" : state.language === "ru" ? "Разное" : "Boshqa"); }
 function renderCategories() {
@@ -450,6 +453,10 @@ function openBook(book, orderAfterLogin = false) {
     };
     meta.append(readButton);
   }
+  const quizButton = make("button", state.language === "en" ? "I finished this book" : state.language === "ru" ? "Я закончил эту книгу" : "Bu kitobni tugatdim", "button button-outline button-wide");
+  quizButton.type = "button";
+  quizButton.onclick = () => openQuiz(book.id);
+  meta.append(quizButton);
   root.append(layout, panel, orderForm);
   openSheet();
   if (orderAfterLogin && state.me?.role === "student") orderButton.click();
@@ -678,6 +685,106 @@ async function loadAdminStudents() {
     });
   } catch (error) { toast(error.message, true); }
 }
+async function loadQuizEditor() {
+  if (state.me?.role !== "admin") return;
+  const select = $("#quizBookSelect");
+  const previous = select.value;
+  select.replaceChildren();
+  state.books.forEach((book) => {
+    const option = document.createElement("option");
+    option.value = book.id;
+    option.textContent = `${book.title} — ${book.author || ""}`;
+    select.append(option);
+  });
+  if (state.books.some((book) => book.id === previous)) select.value = previous;
+  if (select.value) await loadQuizForBook(select.value);
+  else renderQuizQuestionEditor([]);
+}
+async function loadQuizForBook(bookId) {
+  const form = $("#quizAdminForm");
+  $(".form-error", form).textContent = "";
+  try {
+    const quiz = await api(`/api/admin/books/${encodeURIComponent(bookId)}/quiz`);
+    form.elements.passMark.value = String(quiz.passMark);
+    form.elements.timeLimit.value = String(quiz.timeLimit);
+    form.elements.maxAttempts.value = String(quiz.maxAttempts);
+    renderQuizQuestionEditor(quiz.questions);
+  } catch (error) {
+    if (error.message !== "Book not found") toast(error.message, true);
+    renderQuizQuestionEditor([]);
+  }
+}
+function renderQuizQuestionEditor(questions) {
+  const host = $("#quizQuestionEditor");
+  host.replaceChildren();
+  for (let index = 0; index < 30; index += 1) {
+    const item = questions[index] || { question: "", options: ["", "", "", ""], correct: 0 };
+    const card = make("fieldset", null, "quiz-question-card");
+    card.append(make("legend", `${index + 1}-savol`));
+    const question = document.createElement("textarea");
+    question.name = `question-${index}`;
+    question.required = true;
+    question.maxLength = 500;
+    question.placeholder = "Savol matni";
+    question.value = item.question || "";
+    card.append(question);
+    const options = make("div", null, "quiz-options");
+    item.options.forEach((text, optionIndex) => {
+      const label = make("label", null, "quiz-option");
+      const radio = document.createElement("input");
+      radio.type = "radio";
+      radio.name = `correct-${index}`;
+      radio.value = String(optionIndex);
+      radio.required = true;
+      radio.checked = item.correct === optionIndex;
+      const input = document.createElement("input");
+      input.type = "text";
+      input.name = `option-${index}-${optionIndex}`;
+      input.required = true;
+      input.maxLength = 300;
+      input.placeholder = `${String.fromCharCode(65 + optionIndex)} javob`;
+      input.value = text || "";
+      label.append(radio, input);
+      options.append(label);
+    });
+    card.append(options);
+    host.append(card);
+  }
+}
+async function saveQuiz(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const errorNode = $(".form-error", form);
+  errorNode.textContent = "";
+  const submit = $("button[type=submit]", form);
+  submit.disabled = true;
+  try {
+    const questions = [];
+    for (let index = 0; index < 30; index += 1) {
+      const question = form.elements[`question-${index}`].value.trim();
+      const options = [0, 1, 2, 3].map((optionIndex) => form.elements[`option-${index}-${optionIndex}`].value.trim());
+      const correctInput = form.querySelector(`input[name="correct-${index}"]:checked`);
+      if (!question || options.some((option) => !option) || !correctInput) {
+        throw new Error(`${index + 1}-savolning barcha maydonlarini to‘ldiring`);
+      }
+      questions.push({ question, options, correct: Number(correctInput.value) });
+    }
+    await api(`/api/admin/books/${encodeURIComponent(form.elements.bookId.value)}/quiz`, {
+      method: "PUT",
+      json: {
+        passMark: Number(form.elements.passMark.value),
+        timeLimit: Number(form.elements.timeLimit.value),
+        maxAttempts: Number(form.elements.maxAttempts.value),
+        questions,
+      },
+    });
+    toast("30 ta savolli quiz saqlandi");
+  } catch (error) {
+    errorNode.textContent = error.message;
+  } finally {
+    submit.disabled = false;
+  }
+}
 function makeTableCell(label, value) {
   const cell = make("td", value);
   cell.dataset.label = label;
@@ -780,6 +887,79 @@ function exportCsv() {
   link.download = "school-library-orders.csv";
   link.click();
   URL.revokeObjectURL(link.href);
+}
+async function openQuiz(bookId) {
+  if (state.me?.role !== "student") {
+    state.pendingBookId = bookId;
+    closeSheet();
+    showView("profile");
+    setAuthTab("login");
+    toast(t("loginRequired"));
+    return;
+  }
+  try {
+    const quiz = await api(`/api/books/${encodeURIComponent(bookId)}/quiz`);
+    state.quizBookId = bookId;
+    $("#quizMeta").textContent = `${quiz.totalQuestions || 30} savol · o‘tish: ${quiz.passMark}% · urinish: ${quiz.attempt}/${quiz.maxAttempts}`;
+    const host = $("#studentQuizQuestions");
+    host.replaceChildren();
+    quiz.questions.forEach((item, index) => {
+      const card = make("fieldset", null, "student-quiz-question");
+      card.append(make("legend", `${index + 1}. ${item.question}`));
+      item.options.forEach((option) => {
+        const label = make("label", null, "student-quiz-option");
+        const radio = document.createElement("input");
+        radio.type = "radio";
+        radio.name = item.id;
+        radio.value = String(option.id);
+        radio.required = true;
+        label.append(radio, document.createTextNode(option.text));
+        card.append(label);
+      });
+      host.append(card);
+    });
+    closeSheet();
+    showModal("#quizModal");
+  } catch (error) { toast(error.message, true); }
+}
+async function submitQuiz(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const errorNode = $(".form-error", form);
+  errorNode.textContent = "";
+  const answers = [...form.querySelectorAll("fieldset")].map((fieldset) => ({
+    id: fieldset.querySelector("input[type=radio]").name,
+    option: Number(fieldset.querySelector("input[type=radio]:checked")?.value),
+  }));
+  if (answers.some((answer) => !Number.isInteger(answer.option))) {
+    errorNode.textContent = "Barcha 30 savolga javob bering.";
+    return;
+  }
+  const button = $("button[type=submit]", form);
+  button.disabled = true;
+  try {
+    const result = await api(`/api/books/${encodeURIComponent(state.quizBookId)}/quiz/submit`, { method: "POST", json: { answers } });
+    const title = result.passed ? "Ajoyib — quiz muvaffaqiyatli!" : "Natija";
+    const message = `${title} ${result.score}% (${result.correctCount}/${result.totalQuestions})`;
+    if (result.passed) confettiToast(message);
+    else toast(message, true);
+  } catch (error) {
+    errorNode.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+function confettiToast(message) {
+  toast(message);
+  for (let index = 0; index < 18; index += 1) {
+    const piece = document.createElement("i");
+    piece.className = "quiz-confetti";
+    piece.style.setProperty("--confetti-x", `${Math.random() * 100}vw`);
+    piece.style.setProperty("--confetti-delay", `${Math.random() * .25}s`);
+    piece.style.setProperty("--confetti-color", ["#f2cf66", "#70aa81", "#b9d9c7", "#fff"][index % 4]);
+    document.body.append(piece);
+    window.setTimeout(() => piece.remove(), 1800);
+  }
 }
 async function handleStudentLogin(event) {
   event.preventDefault();
@@ -949,6 +1129,9 @@ function installBindings() {
   $("#adminLoginForm").addEventListener("submit", handleAdminLogin);
   $("#addBookForm").addEventListener("submit", addBook);
   $("#editBookForm").addEventListener("submit", editBook);
+  $("#quizAdminForm").addEventListener("submit", saveQuiz);
+  $("#quizBookSelect").addEventListener("change", (event) => loadQuizForBook(event.target.value));
+  $("#studentQuizForm").addEventListener("submit", submitQuiz);
   $("#orderSearch").addEventListener("input", renderAdmin);
   $("#exportOrders").addEventListener("click", exportCsv);
   $("#loadMoreBooks").addEventListener("click", () => loadBooks(false));

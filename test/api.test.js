@@ -147,6 +147,28 @@ require("node:test").test("migrates the JSON library and secures student/admin o
   })).response.status, 400);
   assert.equal((await request("/api/admin/stats", { cookie: studentCookie })).response.status, 401);
 
+  const quizQuestions = Array.from({ length: 30 }, (_, index) => ({
+    question: `Quiz question ${index + 1}?`,
+    options: ["Correct", "Wrong 1", "Wrong 2", "Wrong 3"],
+    correct: 0,
+  }));
+  const savedQuiz = await request(`/api/admin/books/${legacyBookId}/quiz`, {
+    method: "PUT",
+    cookie: adminCookie,
+    json: { passMark: 70, timeLimit: 10, maxAttempts: 3, questions: quizQuestions },
+  });
+  assert.equal(savedQuiz.response.status, 200);
+  const studentQuiz = await request(`/api/books/${legacyBookId}/quiz`, { cookie: studentCookie });
+  assert.equal(studentQuiz.response.status, 200);
+  assert.equal(studentQuiz.data.questions.length, 30);
+  const submittedQuiz = await request(`/api/books/${legacyBookId}/quiz/submit`, {
+    method: "POST",
+    cookie: studentCookie,
+    json: { answers: studentQuiz.data.questions.map((item) => ({ id: item.id, option: 0 })) },
+  });
+  assert.equal(submittedQuiz.response.status, 200);
+  assert.equal(submittedQuiz.data.passed, true);
+
   const readerDb = new Database(path.join(dataDir, "library.sqlite"));
   readerDb.prepare("UPDATE books SET pdf_url=?, page_count=? WHERE id=?").run("/private/pdf.pdf", 1, legacyBookId);
   readerDb.close();

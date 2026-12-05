@@ -504,6 +504,97 @@ app.delete("/api/orders/:id", requireAdmin, asyncRoute(async (req, res) => {
 
 app.get("/api/admin/stats", requireAdmin, asyncRoute(async (req, res) => res.json(await store.dashboardStats())));
 app.get("/api/admin/students", requireAdmin, asyncRoute(async (req, res) => res.json(await store.listStudents())));
+app.get("/api/admin/books/:id/quiz", requireAdmin, asyncRoute(async (req, res) => {
+  const book = await store.getBook(req.params.id);
+  if (!book) return res.status(404).json({ error: "Book not found" });
+  const config = await store.quizConfig(book.id);
+  const questions = await store.quizQuestions(book.id);
+  res.json({
+    passMark: config?.passMark || 70,
+    timeLimit: config?.timeLimit || 0,
+    maxAttempts: config?.maxAttempts || 3,
+    questions,
+  });
+}));
+app.put("/api/admin/books/:id/quiz", requireAdmin, asyncRoute(async (req, res) => {
+  const book = await store.getBook(req.params.id);
+  if (!book) return res.status(404).json({ error: "Book not found" });
+  const passMark = Number(req.body?.passMark);
+  const timeLimit = Number(req.body?.timeLimit);
+  const maxAttempts = Number(req.body?.maxAttempts);
+  const rawQuestions = Array.isArray(req.body?.questions) ? req.body.questions : [];
+  if (!Number.isInteger(passMark) || passMark < 1 || passMark > 100 ||
+      !Number.isInteger(timeLimit) || timeLimit < 0 || timeLimit > 180 ||
+      !Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 10 ||
+      rawQuestions.length !== 30) {
+    return res.status(400).json({ error: "A quiz must have exactly 30 questions and valid settings" });
+  }
+  const questions = [];
+  for (const item of rawQuestions) {
+    const question = cleanText(item?.question, 500);
+    const options = Array.isArray(item?.options) ? item.options.map((option) => cleanText(option, 300)) : [];
+    const correct = Number(item?.correct);
+    if (!question || options.length !== 4 || options.some((option) => !option) || !Number.isInteger(correct) || correct < 0 || correct > 3) {
+      return res.status(400).json({ error: "Each question needs text, 4 options, and 1 correct answer" });
+    }
+    questions.push({ question, options, correct });
+  }
+  await store.saveQuiz(book.id, { passMark, timeLimit, maxAttempts }, questions);
+  res.json({ ok: true });
+}));
+
+function shuffle(items) {
+  const copy = [...items];
+  for (let index = copy.length - 1; index > 0; index -= 1) {
+    const swap = crypto.randomInt(index + 1);
+    [copy[index], copy[swap]] = [copy[swap], copy[index]];
+  }
+  return copy;
+}
+app.get("/api/books/:id/quiz", requireStudent, asyncRoute(async (req, res) => {
+  const book = await store.getBook(req.params.id);
+  if (!book) return res.status(404).json({ error: "Book not found" });
+  const config = await store.quizConfig(book.id);
+  const questions = await store.quizQuestions(book.id);
+  if (!config || questions.length !== 30) return res.status(404).json({ error: "Quiz is not ready for this book" });
+  const attemptCount = await store.quizAttemptCount(req.user.id, book.id);
+  if (attemptCount >= config.maxAttempts) return res.status(403).json({ error: "Maximum quiz attempts reached" });
+  res.json({
+    passMark: config.passMark,
+    timeLimit: config.timeLimit,
+    maxAttempts: config.maxAttempts,
+    attempt: attemptCount + 1,
+    questions: shuffle(questions).map((item) => {
+      const options = shuffle(item.options.map((text, id) => ({ id, text })));
+      return { id: item.id, question: item.question, options };
+    }),
+  });
+}));
+
+app.post("/api/books/:id/quiz/submit", requireStudent, limiter(12, 10 * 60 * 1000), asyncRoute(async (req, res) => {
+  const book = await store.getBook(req.params.id);
+  if (!book) return res.status(404).json({ error: "Book not found" });
+  const config = await store.quizConfig(book.id);
+  const questions = await store.quizQuestions(book.id);
+  if (!config || questions.length !== 30) return res.status(404).json({ error: "Quiz is not ready" });
+  const attemptCount = await store.quizAttemptCount(req.user.id, book.id);
+  if (attemptCount >= config.maxAttempts) return res.status(403).json({ error: "Maximum quiz attempts reached" });
+  const answers = req.body?.answers;
+  if (!Array.isArray(answers) || answers.length !== questions.length) {
+    return res.status(400).json({ error: "Answer all 30 questions" });
+  }
+  let correctCount = 0;
+  for (const item of questions) {
+    const answer = answers.find((entry) => entry.id === item.id);
+    if (answer && Number(answer.option) === item.correct) correctCount += 1;
+  }
+  const score = Math.round((correctCount / questions.length) * 100);
+  const passed = score >= config.passMark;
+  await store.recordQuizAttempt({ id: uid(), userId: req.user.id, bookId: book.id, score, passed, attemptedAt: Date.now() });
+  if (passed) await store.markFinished(req.user.id, book.id, Date.now());
+  res.set("Cache-Control", "no-store");
+  res.json({ score, passed, correctCount, totalQuestions: questions.length, passMark: config.passMark, attemptsLeft: Math.max(0, config.maxAttempts - attemptCount - 1) });
+}));
 
 const bookUpload = upload.fields([{ name: "cover", maxCount: 1 }, { name: "audio", maxCount: 1 }, { name: "pdf", maxCount: 1 }]);
 app.post("/api/books", requireAdmin, bookUpload, asyncRoute(async (req, res) => {
