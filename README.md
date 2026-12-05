@@ -51,7 +51,9 @@ npm run backup -- data/backups/library-copy.sqlite
 Back up the `uploads/` directory alongside the SQLite database. In production,
 set `DATA_DIR`, `DB_FILE`, and `UPLOAD_DIR` to persistent storage paths. Avoid
 copying a live SQLite file with ordinary file-copy tools; use the backup
-command. The SQLite backup command is for local SQLite only. On Vercel, use
+command. Back up `private/pdfs/` and `private/pdf-pages/` alongside it. PDF
+downloads are not public: uploaded originals stay private and the reader is
+served only as protected JPEG page images. On Vercel, use
 Neon's database backup/export tools for PostgreSQL and the Vercel Blob store
 for media.
 
@@ -129,8 +131,11 @@ docker run --name school-library `
   -e DATA_DIR=/app/data `
   -e DB_FILE=/app/data/library.sqlite `
   -e UPLOAD_DIR=/app/uploads `
+  -e PDF_DIR=/app/private/pdfs `
+  -e PDF_PAGE_DIR=/app/private/pdf-pages `
   -v school-library-data:/app/data `
   -v school-library-uploads:/app/uploads `
+  -v school-library-private:/app/private `
   school-library
 ```
 

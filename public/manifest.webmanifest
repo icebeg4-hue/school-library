@@ -5,6 +5,7 @@
   "description": "Maktab kutubxonasi — kitoblarni toping va buyurtma qiling.",
   "start_url": "/",
   "scope": "/",
+  "id": "/",
   "display": "standalone",
   "background_color": "#f3f5ef",
   "theme_color": "#183c36",
