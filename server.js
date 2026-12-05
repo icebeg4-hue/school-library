@@ -694,6 +694,15 @@ app.post("/api/admin/marathon/reset", requireAdmin, asyncRoute(async (req, res) 
   res.json(await store.resetMarathon(marathon.id));
 }));
 
+app.get("/api/ranking/marathon", asyncRoute(async (req, res) => {
+  const marathon = await store.getMarathon();
+  res.json(marathon ? await store.marathonRanking(marathon.id) : []);
+}));
+app.get("/api/ranking/overall", asyncRoute(async (req, res) => {
+  const period = req.query.period === "month" ? "month" : "all";
+  res.json(await store.overallRanking(period));
+}));
+
 const bookUpload = upload.fields([{ name: "cover", maxCount: 1 }, { name: "audio", maxCount: 1 }, { name: "pdf", maxCount: 1 }]);
 app.post("/api/books", requireAdmin, bookUpload, asyncRoute(async (req, res) => {
   const title = cleanText(req.body?.title, 120);

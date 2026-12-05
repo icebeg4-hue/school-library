@@ -63,6 +63,8 @@ if (postgresUrl) {
     joinMarathon: reject,
     marathonParticipant: reject,
     marathonProgress: reject,
+    overallRanking: reject,
+    marathonRanking: reject,
     close: () => {},
   };
 } else {
@@ -332,6 +334,11 @@ function toOrder(row) {
 function toUser(row) {
   return { id: row.id, name: row.name, phone: row.phone, grade: row.grade, passwordHash: row.password_hash, createdAt: row.created_at };
 }
+function publicName(name) {
+  const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "Kitobxon";
+  return parts.length === 1 ? parts[0] : `${parts[0]} ${parts[1][0].toUpperCase()}.`;
+}
 function listBooks({ search = "", category = "", audioOnly = false, limit = 0, offset = 0 } = {}) {
   const filters = [];
   const params = {};
@@ -447,9 +454,10 @@ const store = {
       SELECT (SELECT COUNT(*) FROM books) AS total_books,
         (SELECT COUNT(*) FROM orders WHERE status != 'returned') AS active_orders,
         (SELECT COUNT(*) FROM orders WHERE status != 'returned' AND return_by < ?) AS overdue,
-        (SELECT COUNT(*) FROM users) AS students
+        (SELECT COUNT(*) FROM users) AS students,
+        (SELECT COUNT(*) FROM marathon_participants) AS marathon_participants
     `).get(Date.now());
-    return { totalBooks: row.total_books, activeOrders: row.active_orders, overdue: row.overdue, students: row.students, weeklyOrders: weeklyStats() };
+    return { totalBooks: row.total_books, activeOrders: row.active_orders, overdue: row.overdue, students: row.students, marathonParticipants: row.marathon_participants, weeklyOrders: weeklyStats() };
   },
   createReservation: (reservation, holdDays) => db.transaction(() => {
     const changed = db.prepare("UPDATE books SET available=available-1 WHERE id=? AND available>0").run(reservation.bookId);
@@ -536,6 +544,42 @@ const store = {
         AND finished_at>=? AND finished_at<=?
     `).get(userId, marathonId, marathon.startAt || 0, marathon.endAt || Number.MAX_SAFE_INTEGER).count : 0;
     return { participant: Boolean(participant), completed: Number(completed), total: 5, prizeGiven: participant?.prize_given ? true : false };
+  },
+  overallRanking: (period = "all") => {
+    const monthStart = Date.now() - 30 * 864e5;
+    const rows = period === "month"
+      ? db.prepare(`
+          SELECT users.id, users.name, users.grade, COUNT(finished_books.book_id) AS finished_count,
+            MAX(finished_books.finished_at) AS last_finished
+          FROM finished_books JOIN users ON users.id=finished_books.user_id
+          WHERE finished_books.finished_at>=? GROUP BY users.id ORDER BY finished_count DESC, last_finished ASC
+        `).all(monthStart)
+      : db.prepare(`
+          SELECT users.id, users.name, users.grade, COUNT(finished_books.book_id) AS finished_count,
+            MAX(finished_books.finished_at) AS last_finished
+          FROM finished_books JOIN users ON users.id=finished_books.user_id
+          GROUP BY users.id ORDER BY finished_count DESC, last_finished ASC
+        `).all();
+    return rows.map((row) => ({
+      id: row.id, name: publicName(row.name), grade: row.grade || "", finishedCount: row.finished_count, lastFinished: row.last_finished,
+    }));
+  },
+  marathonRanking: (marathonId) => {
+    const marathon = store.getMarathon(marathonId);
+    if (!marathon) return [];
+    const rows = db.prepare(`
+      SELECT users.id, users.name, users.grade, COUNT(finished_books.book_id) AS finished_count,
+        MAX(finished_books.finished_at) AS finish_time
+      FROM marathon_participants
+      JOIN users ON users.id=marathon_participants.user_id
+      LEFT JOIN finished_books ON finished_books.user_id=users.id
+        AND finished_books.book_id IN (SELECT book_id FROM marathon_books WHERE marathon_id=?)
+        AND finished_books.finished_at>=? AND finished_books.finished_at<=?
+      WHERE marathon_participants.marathon_id=? GROUP BY users.id
+      HAVING finished_count>=5
+      ORDER BY finish_time ASC
+    `).all(marathonId, marathon.startAt || 0, marathon.endAt || Number.MAX_SAFE_INTEGER, marathonId);
+    return rows.map((row) => ({ id: row.id, name: publicName(row.name), grade: row.grade || "", finishedCount: row.finished_count, finishTime: row.finish_time }));
   },
   saveQuiz: (bookId, config, questions) => db.transaction(() => {
     db.prepare(`

@@ -186,6 +186,11 @@ require("node:test").test("migrates the JSON library and secures student/admin o
   const joinedMarathon = await request("/api/marathon/join", { method: "POST", cookie: studentCookie });
   assert.equal(joinedMarathon.response.status, 200);
   assert.equal(joinedMarathon.data.participant, true);
+  const marathonRanking = await request("/api/ranking/marathon");
+  assert.equal(marathonRanking.response.status, 200);
+  assert.ok(!JSON.stringify(marathonRanking.data).includes("+998"));
+  const overallRanking = await request("/api/ranking/overall?period=all");
+  assert.equal(overallRanking.response.status, 200);
   assert.equal((await request("/api/blob-upload-token", {
     method: "POST", cookie: studentCookie, json: { type: "cover" },
   })).response.status, 401);

@@ -213,6 +213,24 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .marathon-admin-books { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 12px 0; }
 .marathon-admin-books select { min-height: 44px; width: 100%; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); }
 .marathon-admin-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.ranking-tabs, .ranking-filters { display: flex; gap: 8px; margin-bottom: 14px; }
+.ranking-tab, .ranking-filter { min-height: 44px; padding: 0 15px; border: 1px solid var(--line); border-radius: 99px; background: var(--surface); color: var(--muted); cursor: pointer; font-weight: 700; }
+.ranking-tab.active, .ranking-filter.active { border-color: var(--forest); background: var(--forest); color: #fff; }
+.ranking-podium { display: flex; align-items: end; justify-content: center; min-height: 230px; margin-bottom: 12px; overflow: hidden; border: 1px solid var(--line); border-radius: 22px; background: linear-gradient(180deg, var(--green-soft), var(--surface)); }
+.podium-place { display: grid; justify-items: center; width: 28%; min-width: 92px; padding: 18px 8px 22px; border-radius: 16px 16px 0 0; background: var(--surface); text-align: center; }
+.podium-place.place-1 { min-height: 190px; background: linear-gradient(180deg, #fff6c9, #e9d28a); }
+.podium-place.place-2 { min-height: 150px; background: linear-gradient(180deg, #edf1f3, #bfc8c9); }
+.podium-place.place-3 { min-height: 130px; background: linear-gradient(180deg, #f0d1b9, #c99167); }
+.podium-place.is-me { outline: 3px solid var(--green); }
+.podium-medal { font-size: 38px; }
+.podium-place strong { max-width: 100%; margin-top: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.podium-place small { margin-top: 5px; color: var(--muted); }
+.ranking-list { display: grid; gap: 8px; }
+.ranking-row { display: grid; grid-template-columns: 48px 1fr 70px 48px; align-items: center; min-height: 62px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 15px; background: var(--surface); }
+.ranking-row.is-me { border-color: var(--green); background: var(--green-soft); }
+.ranking-position { color: var(--muted); font-size: 12px; font-weight: 800; }
+.ranking-grade { color: var(--muted); font-size: 11px; text-align: center; }
+.ranking-count { color: var(--green); text-align: right; }
 .field:focus-within > span:first-child, .field:has(input:not(:placeholder-shown)) > span:first-child { top: -5px; left: 9px; padding: 0 4px; background: var(--surface-solid); font-size: 8px; }
 .field input:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(43,117,97,.11); }
 .field input::placeholder { color: var(--muted); opacity: .65; }
@@ -254,7 +272,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .status-badge::before { width: 5px; height: 5px; border-radius: 50%; background: currentColor; content: ""; }
 .status-badge.taken { background: var(--green-soft); color: var(--green); }.status-badge.returned { background: var(--paper-deep); color: var(--muted); }.status-badge.overdue { background: rgba(189,77,70,.12); color: var(--red); }
 .admin-chip { padding: 7px 10px; border-radius: 99px; background: var(--green-soft); color: var(--green); font-size: 9px; font-weight: 800; letter-spacing: .08em; }
-.stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 11px; margin: 0 0 12px; }
+.stats-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 11px; margin: 0 0 12px; }
 .stat-card { position: relative; min-height: 112px; padding: 15px; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); animation: card-in .35s both; }
 .stat-symbol { position: absolute; top: 13px; right: 14px; color: var(--green); font-size: 19px; }
 .stat-label { max-width: 125px; margin: 0 0 13px; color: var(--muted); font-size: 10px; }
@@ -458,6 +476,10 @@ tr:last-child td { border-bottom: 0; }
   .marathon-books { grid-template-columns: repeat(2, 1fr); }
   .marathon-admin-books { grid-template-columns: 1fr; }
   .marathon-admin-actions .button { flex: 1 1 140px; }
+  .ranking-podium { min-height: 210px; }
+  .podium-place { width: 31%; min-width: 90px; }
+  .podium-medal { font-size: 32px; }
+  .ranking-row { grid-template-columns: 42px 1fr 52px 38px; min-height: 68px; }
 }
 @media (max-width: 390px) {
   .brand small { font-size: 9px; }.language-select { width: 47px; }.icon-button { width: 35px; height: 35px; }

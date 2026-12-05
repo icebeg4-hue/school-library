@@ -188,6 +188,7 @@ function showView(name) {
   if (name === "orders" && state.me?.role === "student") loadMyOrders();
   if (name === "books" || name === "audio") loadBooks(true);
   if (name === "marathon") loadPublicMarathon();
+  if (name === "ranking") loadRanking("marathon");
 }
 function setAuthTab(tab) {
   const tabs = $(".auth-tabs");
@@ -647,6 +648,7 @@ function renderAdminStats() {
     [t("activeOrders"), state.stats.activeOrders, "⌑"],
     [t("overdueCount"), state.stats.overdue, "◷"],
     [t("registeredStudents"), state.stats.students, "◉"],
+    ["Marathon ishtirokchilari", state.stats.marathonParticipants || 0, "🏁"],
   ];
   const host = $("#adminStats");
   host.replaceChildren();
@@ -1098,6 +1100,44 @@ async function saveMarathonAdmin(event) {
     toast("Marathon saqlandi");
   } catch (error) { errorNode.textContent = error.message; }
 }
+async function loadRanking(type = "marathon", period = "all") {
+  $$(".ranking-tab").forEach((button) => button.classList.toggle("active", button.dataset.ranking === type));
+  $("#rankingFilters").classList.toggle("hide", type !== "overall");
+  try {
+    const endpoint = type === "marathon"
+      ? "/api/ranking/marathon"
+      : `/api/ranking/overall?period=${encodeURIComponent(period)}`;
+    const rows = await api(endpoint);
+    const podium = $("#rankingPodium");
+    const list = $("#rankingList");
+    podium.replaceChildren();
+    list.replaceChildren();
+    if (!rows.length) {
+      podium.innerHTML = '<div class="empty-state compact"><p>Hozircha reyting natijalari yo‘q.</p></div>';
+      return;
+    }
+    const podiumOrder = [rows[1], rows[0], rows[2]].filter(Boolean);
+    podiumOrder.forEach((row) => {
+      const rank = rows.indexOf(row) + 1;
+      const item = make("div", null, `podium-place place-${rank}`);
+      item.append(make("span", rank === 1 ? "🥇" : rank === 2 ? "🥈" : "🥉", "podium-medal"));
+      item.append(make("strong", row.name), make("small", `${row.finishedCount || 0} kitob`));
+      if (row.id === state.me?.id) item.classList.add("is-me");
+      podium.append(item);
+    });
+    rows.forEach((row, index) => {
+      const item = make("div", null, "ranking-row");
+      if (row.id === state.me?.id) item.classList.add("is-me");
+      item.append(
+        make("span", String(index + 1).padStart(2, "0"), "ranking-position"),
+        make("strong", row.name),
+        make("span", row.grade || "—", "ranking-grade"),
+        make("b", `${row.finishedCount || 0}`, "ranking-count"),
+      );
+      list.append(item);
+    });
+  } catch (error) { toast(error.message, true); }
+}
 async function handleStudentLogin(event) {
   event.preventDefault();
   const form = event.currentTarget;
@@ -1285,6 +1325,11 @@ function installBindings() {
     try { await api("/api/admin/marathon/reset", { method: "POST" }); toast("Marathon reset qilindi"); await loadMarathonAdmin(); }
     catch (error) { toast(error.message, true); }
   });
+  $$("[data-ranking]").forEach((button) => button.addEventListener("click", () => loadRanking(button.dataset.ranking)));
+  $$("[data-period]").forEach((button) => button.addEventListener("click", () => {
+    $$("[data-period]").forEach((item) => item.classList.toggle("active", item === button));
+    loadRanking("overall", button.dataset.period);
+  }));
   $("#orderSearch").addEventListener("input", renderAdmin);
   $("#exportOrders").addEventListener("click", exportCsv);
   $("#loadMoreBooks").addEventListener("click", () => loadBooks(false));

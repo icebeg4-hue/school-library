@@ -93,7 +93,16 @@
 
     <section class="view" id="rankingView" aria-labelledby="rankingTitle">
       <div class="section-heading page-heading"><div><p class="eyebrow" data-i18n="rankingEyebrow">ENG FAOL KITOBXONLAR</p><h1 id="rankingTitle" data-i18n="navRanking">Reyting</h1><p class="section-lead" data-i18n="rankingSoon">Natijalar tez kunda e’lon qilinadi.</p></div></div>
-      <div class="empty-state"><span class="empty-illustration" aria-hidden="true">🏆</span><h3 data-i18n="rankingComingTitle">Reyting tayyorlanmoqda</h3><p data-i18n="rankingComingText">Quiz natijalari tasdiqlangach, eng faol o‘quvchilar ko‘rinadi.</p></div>
+      <div class="ranking-tabs">
+        <button type="button" class="ranking-tab active" data-ranking="marathon">Marathon</button>
+        <button type="button" class="ranking-tab" data-ranking="overall">Umumiy</button>
+      </div>
+      <div class="ranking-filters hide" id="rankingFilters">
+        <button type="button" class="ranking-filter active" data-period="all">Hamma vaqt</button>
+        <button type="button" class="ranking-filter" data-period="month">Oxirgi oy</button>
+      </div>
+      <div class="ranking-podium" id="rankingPodium"></div>
+      <div class="ranking-list" id="rankingList"></div>
     </section>
 
     <section class="view" id="audioView" aria-labelledby="audioTitle">
