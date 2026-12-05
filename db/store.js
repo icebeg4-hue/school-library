@@ -41,6 +41,9 @@ if (postgresUrl) {
     getSession: reject,
     deleteSession: reject,
     removeExpiredSessions: reject,
+    startBorrow: reject,
+    activeBorrow: reject,
+    saveBorrowProgress: reject,
     close: () => {},
   };
 } else {
@@ -80,6 +83,8 @@ db.exec(`
     available INTEGER NOT NULL DEFAULT 1 CHECK (available >= 0 AND available <= copies),
     cover_url TEXT,
     audio_url TEXT,
+    pdf_url TEXT,
+    page_count INTEGER NOT NULL DEFAULT 0,
     description TEXT NOT NULL DEFAULT '',
     marathon INTEGER NOT NULL DEFAULT 0 CHECK (marathon IN (0, 1)),
     reading_days INTEGER NOT NULL DEFAULT 30 CHECK (reading_days BETWEEN 1 AND 365),
@@ -88,6 +93,16 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS genres (
     name TEXT PRIMARY KEY,
     created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS borrows (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    started_at INTEGER NOT NULL,
+    end_at INTEGER NOT NULL,
+    last_page INTEGER NOT NULL DEFAULT 1,
+    progress INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(user_id, book_id)
   );
   CREATE TABLE IF NOT EXISTS orders (
     id TEXT PRIMARY KEY,
@@ -120,6 +135,8 @@ for (const [column, definition] of [
   ["description", "TEXT NOT NULL DEFAULT ''"],
   ["marathon", "INTEGER NOT NULL DEFAULT 0 CHECK (marathon IN (0, 1))"],
   ["reading_days", "INTEGER NOT NULL DEFAULT 30 CHECK (reading_days BETWEEN 1 AND 365)"],
+  ["pdf_url", "TEXT"],
+  ["page_count", "INTEGER NOT NULL DEFAULT 0"],
 ]) {
   if (!bookColumns.includes(column)) db.exec(`ALTER TABLE books ADD COLUMN ${column} ${definition}`);
 }
@@ -207,6 +224,7 @@ function toBook(row) {
     id: row.id, title: row.title, author: row.author, category: row.category,
     copies: row.copies, available: row.available, coverUrl: row.cover_url, audioUrl: row.audio_url, added: row.added,
     description: row.description || "", marathon: Boolean(row.marathon), readingDays: Number(row.reading_days || 30),
+    pdfUrl: row.pdf_url || null, pageCount: Number(row.page_count || 0),
   };
 }
 function toOrder(row) {
@@ -277,9 +295,9 @@ const store = {
   createBook: (book) => {
     db.prepare("INSERT OR IGNORE INTO genres (name, created_at) VALUES (?, ?)").run(book.category, Date.now());
     db.prepare(`
-      INSERT INTO books (id, title, author, category, copies, available, cover_url, audio_url, description, marathon, reading_days, added)
-      VALUES (@id, @title, @author, @category, @copies, @available, @cover_url, @audio_url, @description, @marathon, @reading_days, @added)
-    `).run({ ...book, cover_url: book.coverUrl, audio_url: book.audioUrl, description: book.description || "", marathon: book.marathon ? 1 : 0, reading_days: book.readingDays || 30 });
+      INSERT INTO books (id, title, author, category, copies, available, cover_url, audio_url, pdf_url, page_count, description, marathon, reading_days, added)
+      VALUES (@id, @title, @author, @category, @copies, @available, @cover_url, @audio_url, @pdf_url, @page_count, @description, @marathon, @reading_days, @added)
+    `).run({ ...book, cover_url: book.coverUrl, audio_url: book.audioUrl, pdf_url: book.pdfUrl || null, page_count: book.pageCount || 0, description: book.description || "", marathon: book.marathon ? 1 : 0, reading_days: book.readingDays || 30 });
     return store.getBook(book.id);
   },
   updateBook: (book) => {
@@ -287,8 +305,8 @@ const store = {
     db.prepare(`
       UPDATE books SET title=@title, author=@author, category=@category, copies=@copies,
         available=@available, cover_url=@cover_url, audio_url=@audio_url,
-        description=@description, marathon=@marathon, reading_days=@reading_days WHERE id=@id
-    `).run({ ...book, cover_url: book.coverUrl, audio_url: book.audioUrl, description: book.description || "", marathon: book.marathon ? 1 : 0, reading_days: book.readingDays || 30 });
+        pdf_url=@pdf_url, page_count=@page_count, description=@description, marathon=@marathon, reading_days=@reading_days WHERE id=@id
+    `).run({ ...book, cover_url: book.coverUrl, audio_url: book.audioUrl, pdf_url: book.pdfUrl || null, page_count: book.pageCount || 0, description: book.description || "", marathon: book.marathon ? 1 : 0, reading_days: book.readingDays || 30 });
     return store.getBook(book.id);
   },
   deleteBook: (id) => db.transaction(() => {
@@ -337,6 +355,23 @@ const store = {
     `).get(Date.now());
     return { totalBooks: row.total_books, activeOrders: row.active_orders, overdue: row.overdue, students: row.students, weeklyOrders: weeklyStats() };
   },
+  startBorrow: (borrow) => {
+    db.prepare(`
+      INSERT INTO borrows (id, user_id, book_id, started_at, end_at, last_page, progress)
+      VALUES (?, ?, ?, ?, ?, 1, 0)
+      ON CONFLICT(user_id, book_id) DO UPDATE SET
+        started_at=excluded.started_at, end_at=excluded.end_at
+        WHERE borrows.end_at <= excluded.started_at
+    `).run(borrow.id, borrow.userId, borrow.bookId, borrow.startedAt, borrow.endAt);
+    return db.prepare("SELECT * FROM borrows WHERE user_id=? AND book_id=?").get(borrow.userId, borrow.bookId);
+  },
+  activeBorrow: (userId, bookId, now = Date.now()) => {
+    const row = db.prepare("SELECT * FROM borrows WHERE user_id=? AND book_id=? AND end_at>?").get(userId, bookId, now);
+    return row ? { id: row.id, userId: row.user_id, bookId: row.book_id, startedAt: row.started_at, endAt: row.end_at, lastPage: row.last_page, progress: row.progress } : null;
+  },
+  saveBorrowProgress: (userId, bookId, lastPage, progress) => db.prepare(`
+    UPDATE borrows SET last_page=?, progress=? WHERE user_id=? AND book_id=? AND end_at>?
+  `).run(lastPage, progress, userId, bookId, Date.now()),
   saveSession: (tokenHash, session) => db.prepare("INSERT OR REPLACE INTO sessions (token_hash, user_id, role, expires_at) VALUES (?, ?, ?, ?)").run(tokenHash, session.userId || null, session.role, session.expiresAt),
   getSession: (tokenHash) => db.prepare("SELECT * FROM sessions WHERE token_hash = ?").get(tokenHash),
   deleteSession: (tokenHash) => db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash),

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=yes">
+  <meta name="theme-color" content="#183c36">
+  <title>Virtual o‘qish</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/read.css">
+</head>
+<body class="reader-body">
+  <header class="reader-topbar">
+    <button class="reader-back" id="readerBack" type="button" aria-label="Orqaga">‹</button>
+    <div class="reader-title-wrap"><strong id="readerTitle">Kitob</strong><small id="readerPageCount">0 / 0</small></div>
+    <button class="reader-menu" id="readerMenu" type="button" aria-label="Sozlamalar">•••</button>
+  </header>
+  <div class="reader-progress"><span id="readerProgressBar"></span></div>
+  <main class="reader-main" id="readerMain" aria-live="polite">
+    <div class="reader-loading" id="readerLoading">Sahifa tayyorlanmoqda…</div>
+    <div class="reader-pages vertical" id="readerPages"></div>
+  </main>
+  <aside class="reader-settings" id="readerSettings" aria-hidden="true">
+    <button class="reader-settings-close" id="readerSettingsClose" type="button">×</button>
+    <h2>O‘qish sozlamalari</h2>
+    <label>Rejim
+      <select id="readerMode"><option value="vertical">Vertikal aylantirish</option><option value="horizontal">Chapga o‘ngga varaqlash</option></select>
+    </label>
+    <label>Fon
+      <select id="readerTheme"><option value="light">Yorqin</option><option value="sepia">Sepiya</option><option value="night">Tungi</option></select>
+    </label>
+    <label>Masshtab
+      <input id="readerZoom" type="range" min="70" max="140" value="100">
+    </label>
+  </aside>
+  <div class="reader-watermark" id="readerWatermark" aria-hidden="true"></div>
+  <div class="reader-toast" id="readerToast" aria-live="polite"></div>
+  <script src="/config.js" defer></script>
+  <script src="/read.js" defer></script>
+</body>
+</html>

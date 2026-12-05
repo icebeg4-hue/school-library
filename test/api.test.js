@@ -147,6 +147,14 @@ require("node:test").test("migrates the JSON library and secures student/admin o
   })).response.status, 400);
   assert.equal((await request("/api/admin/stats", { cookie: studentCookie })).response.status, 401);
 
+  const readerDb = new Database(path.join(dataDir, "library.sqlite"));
+  readerDb.prepare("UPDATE books SET pdf_url=?, page_count=? WHERE id=?").run("/private/pdf.pdf", 1, legacyBookId);
+  readerDb.close();
+  const noReadingWindow = await request(`/api/read/${legacyBookId}/token`, { cookie: studentCookie });
+  assert.equal(noReadingWindow.response.status, 403);
+  const protectedPageWithoutWindow = await request(`/api/read/${legacyBookId}/page/1?token=invalid`, { cookie: studentCookie });
+  assert.equal(protectedPageWithoutWindow.response.status, 403);
+
   const newBook = new FormData();
   newBook.append("title", "One Copy Book");
   newBook.append("author", "Test Writer");

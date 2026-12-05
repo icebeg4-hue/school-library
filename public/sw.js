@@ -25,6 +25,11 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
+  if (url.pathname.startsWith("/read/") || url.pathname.startsWith("/api/read/")) {
+    event.respondWith(fetch(request));
+    return;
+  }
+
   if (url.pathname === "/api/books") {
     event.respondWith((async () => {
       try {

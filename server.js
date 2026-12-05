@@ -20,6 +20,8 @@ const APP_VERSION = process.env.APP_VERSION || "1.0";
 const IS_VERCEL = Boolean(process.env.VERCEL);
 const USE_BLOB_STORAGE = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
 const UPLOAD_DIR = process.env.UPLOAD_DIR || (IS_VERCEL ? "/tmp/uploads" : path.join(__dirname, "uploads"));
+const PDF_DIR = process.env.PDF_DIR || (IS_VERCEL ? "/tmp/private/pdfs" : path.join(__dirname, "private", "pdfs"));
+const PDF_PAGE_DIR = process.env.PDF_PAGE_DIR || (IS_VERCEL ? "/tmp/private/pdf-pages" : path.join(__dirname, "private", "pdf-pages"));
 const APK_FILE = path.join(__dirname, "public", "downloads", "school-library.apk");
 const SCRYPT = promisify(crypto.scrypt);
 const SHORT_SESSION_TTL = 8 * 60 * 60 * 1000;
@@ -32,7 +34,11 @@ if (ADMIN_PASS.length < 12 && !IS_VERCEL) {
   process.exit(1);
 }
 
-if (!IS_VERCEL) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+if (!IS_VERCEL) {
+  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+  fs.mkdirSync(PDF_DIR, { recursive: true });
+  fs.mkdirSync(PDF_PAGE_DIR, { recursive: true });
+}
 const uid = () => crypto.randomBytes(12).toString("hex");
 const hashSessionToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
 const allowedOrigins = new Set([
@@ -43,17 +49,20 @@ const mediaTypes = {
   "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif",
   "audio/mpeg": ".mp3", "audio/mp4": ".m4a", "audio/x-m4a": ".m4a", "audio/wav": ".wav",
   "audio/x-wav": ".wav", "audio/ogg": ".ogg", "audio/webm": ".webm",
+  "application/pdf": ".pdf",
 };
 const upload = multer({
   storage: IS_VERCEL ? multer.memoryStorage() : multer.diskStorage({
     destination: UPLOAD_DIR,
     filename: (req, file, callback) => callback(null, `${uid()}${mediaTypes[file.mimetype]}`),
   }),
-  limits: { fileSize: 20 * 1024 * 1024, files: 2, fields: 10, fieldSize: 2048 },
+  limits: { fileSize: 50 * 1024 * 1024, files: 3, fields: 12, fieldSize: 2048 },
   fileFilter: (req, file, callback) => {
     const validField = file.fieldname === "cover"
       ? file.mimetype.startsWith("image/")
-      : file.fieldname === "audio" && file.mimetype.startsWith("audio/");
+      : file.fieldname === "audio"
+        ? file.mimetype.startsWith("audio/")
+        : file.fieldname === "pdf" && file.mimetype === "application/pdf";
     if (!mediaTypes[file.mimetype] || !validField) return callback(new Error("Unsupported image or audio file type"));
     callback(null, true);
   },
@@ -210,6 +219,37 @@ async function storeUploadedFile(file, type) {
   }
   return `/uploads/${file.filename}`;
 }
+async function storePrivatePdf(file, bookId) {
+  if (!file) return null;
+  if (IS_VERCEL) {
+    const error = new Error("Private PDF storage is not available on this Vercel deployment");
+    error.status = 503;
+    throw error;
+  }
+  const pdfPath = path.join(PDF_DIR, `${bookId}.pdf`);
+  fs.copyFileSync(file.path, pdfPath);
+  const pageDir = path.join(PDF_PAGE_DIR, bookId);
+  fs.rmSync(pageDir, { recursive: true, force: true });
+  fs.mkdirSync(pageDir, { recursive: true });
+  const { pdf } = await import("pdf-to-img");
+  const document = await pdf(pdfPath, { format: "jpg", scale: 1.25 });
+  let pageCount = 0;
+  try {
+    pageCount = document.length;
+    for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
+      const image = await document.getPage(pageNumber);
+      fs.writeFileSync(path.join(pageDir, `${pageNumber}.jpg`), image);
+    }
+  } finally {
+    await document.destroy();
+  }
+  return { pdfUrl: pdfPath, pageCount };
+}
+function removePrivatePdf(book) {
+  if (!book?.pdfUrl) return;
+  try { fs.rmSync(book.pdfUrl, { force: true }); } catch {}
+  try { fs.rmSync(path.join(PDF_PAGE_DIR, book.id), { recursive: true, force: true }); } catch {}
+}
 function isPublicBlobUrl(value) {
   try { return new URL(value).hostname.endsWith(".public.blob.vercel-storage.com"); }
   catch { return false; }
@@ -230,6 +270,24 @@ function readBlobUploadToken(token) {
   try {
     const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
     return data.expiresAt > Date.now() && ["cover", "audio"].includes(data.type) ? data : null;
+  } catch { return null; }
+}
+function createReaderToken(userId, bookId) {
+  const payload = Buffer.from(JSON.stringify({ userId, bookId, expiresAt: Date.now() + 15 * 60 * 1000 })).toString("base64url");
+  const signature = crypto.createHmac("sha256", process.env.ADMIN_PASS || "reader-token-dev-key").update(payload).digest("base64url");
+  return `${payload}.${signature}`;
+}
+function readReaderToken(token) {
+  if (typeof token !== "string") return null;
+  const [payload, signature] = token.split(".");
+  if (!payload || !signature) return null;
+  const expected = crypto.createHmac("sha256", process.env.ADMIN_PASS || "reader-token-dev-key").update(payload).digest();
+  let actual;
+  try { actual = Buffer.from(signature, "base64url"); } catch { return null; }
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
+  try {
+    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    return data.expiresAt > Date.now() ? data : null;
   } catch { return null; }
 }
 function parseCopies(value, fallback = 1) {
@@ -255,6 +313,7 @@ function publicBook(book) {
     copies: book.copies, available: book.available, coverUrl: book.coverUrl,
     audioUrl: book.audioUrl, added: book.added,
     description: book.description || "", marathon: Boolean(book.marathon), readingDays: Number(book.readingDays || 30),
+    pageCount: Number(book.pageCount || 0),
   };
 }
 
@@ -343,6 +402,9 @@ app.get("/downloads/school-library.apk", (req, res, next) => {
   if (!fs.existsSync(apkFile)) return res.status(404).json({ error: "The Android app is not available yet" });
   res.type("application/vnd.android.package-archive");
   res.download(apkFile, "school-library.apk", (error) => { if (error && !res.headersSent) next(error); });
+});
+app.get("/read/:bookId", (req, res) => {
+  res.sendFile(path.join(__dirname, "public", "read.html"));
 });
 app.use(express.static(path.join(__dirname, "public"), { etag: true, maxAge: "1h" }));
 
@@ -443,7 +505,7 @@ app.delete("/api/orders/:id", requireAdmin, asyncRoute(async (req, res) => {
 app.get("/api/admin/stats", requireAdmin, asyncRoute(async (req, res) => res.json(await store.dashboardStats())));
 app.get("/api/admin/students", requireAdmin, asyncRoute(async (req, res) => res.json(await store.listStudents())));
 
-const bookUpload = upload.fields([{ name: "cover", maxCount: 1 }, { name: "audio", maxCount: 1 }]);
+const bookUpload = upload.fields([{ name: "cover", maxCount: 1 }, { name: "audio", maxCount: 1 }, { name: "pdf", maxCount: 1 }]);
 app.post("/api/books", requireAdmin, bookUpload, asyncRoute(async (req, res) => {
   const title = cleanText(req.body?.title, 120);
   const author = cleanText(req.body?.author, 80) || "Unknown";
@@ -466,9 +528,18 @@ app.post("/api/books", requireAdmin, bookUpload, asyncRoute(async (req, res) => 
   try {
     coverUrl = files.cover ? await storeUploadedFile(files.cover[0], "cover") : (IS_VERCEL ? req.body?.coverUrl || null : null);
     audioUrl = files.audio ? await storeUploadedFile(files.audio[0], "audio") : (IS_VERCEL ? req.body?.audioUrl || null : null);
+    let pdfUrl = null;
+    let pageCount = 0;
+    const bookId = uid();
+    if (files.pdf?.[0]) {
+      const pdf = await storePrivatePdf(files.pdf[0], bookId);
+      pdfUrl = pdf?.pdfUrl || null;
+      pageCount = pdf?.pageCount || 0;
+    }
     const book = {
-      id: uid(), title, author, category, copies, available: copies, added: Date.now(), coverUrl, audioUrl,
+      id: bookId, title, author, category, copies, available: copies, added: Date.now(), coverUrl, audioUrl,
       description, marathon, readingDays,
+      pdfUrl, pageCount,
     };
     res.status(201).json(await store.createBook(book));
   } catch (error) {
@@ -511,7 +582,15 @@ app.put("/api/books/:id", requireAdmin, bookUpload, asyncRoute(async (req, res) 
   try {
     coverUrl = files.cover ? await storeUploadedFile(files.cover[0], "cover") : (IS_VERCEL ? req.body?.coverUrl || previous.coverUrl : previous.coverUrl);
     audioUrl = files.audio ? await storeUploadedFile(files.audio[0], "audio") : (IS_VERCEL ? req.body?.audioUrl || previous.audioUrl : previous.audioUrl);
-    const updated = await store.updateBook({ ...previous, id: previous.id, title, author, category, copies, available: copies - activeOrders, coverUrl, audioUrl, description, marathon, readingDays });
+    let pdfUrl = previous.pdfUrl || null;
+    let pageCount = previous.pageCount || 0;
+    if (files.pdf?.[0]) {
+      const pdf = await storePrivatePdf(files.pdf[0], previous.id);
+      pdfUrl = pdf?.pdfUrl || null;
+      pageCount = pdf?.pageCount || 0;
+      if (previous.pdfUrl && previous.pdfUrl !== pdfUrl) removePrivatePdf({ id: previous.id, pdfUrl: previous.pdfUrl });
+    }
+    const updated = await store.updateBook({ ...previous, id: previous.id, title, author, category, copies, available: copies - activeOrders, coverUrl, audioUrl, pdfUrl, pageCount, description, marathon, readingDays });
     if (coverUrl !== previous.coverUrl) await removeFile(previous.coverUrl);
     if (audioUrl !== previous.audioUrl) await removeFile(previous.audioUrl);
     res.json(updated);
@@ -530,7 +609,79 @@ app.delete("/api/books/:id", requireAdmin, asyncRoute(async (req, res) => {
   if (!book) return res.status(404).json({ error: "Book not found" });
   await removeFile(book.coverUrl);
   await removeFile(book.audioUrl);
+  removePrivatePdf(book);
   res.json({ ok: true });
+}));
+
+app.post("/api/read/:bookId/start", requireStudent, asyncRoute(async (req, res) => {
+  const book = await store.getBook(req.params.bookId);
+  if (!book || !book.pageCount || !book.pdfUrl) return res.status(404).json({ error: "Virtual reader is not available for this book" });
+  const now = Date.now();
+  const active = await store.activeBorrow(req.user.id, book.id, now);
+  const startedAt = active?.startedAt || now;
+  const endAt = active?.endAt || now + (book.readingDays || 30) * 864e5;
+  const borrow = await store.startBorrow({ id: uid(), userId: req.user.id, bookId: book.id, startedAt, endAt });
+  res.json({
+    ok: true,
+    token: createReaderToken(req.user.id, book.id),
+    totalPages: book.pageCount,
+    lastPage: borrow?.lastPage || 1,
+    progress: borrow?.progress || 0,
+    endAt,
+  });
+}));
+
+app.get("/api/read/:bookId/token", requireStudent, asyncRoute(async (req, res) => {
+  const book = await store.getBook(req.params.bookId);
+  if (!book || !book.pageCount) return res.status(404).json({ error: "Reader not found" });
+  const borrow = await store.activeBorrow(req.user.id, book.id);
+  if (!borrow) return res.status(403).json({ error: "Your reading window has expired" });
+  res.set("Cache-Control", "no-store");
+  res.json({
+    token: createReaderToken(req.user.id, book.id),
+    totalPages: book.pageCount,
+    title: book.title,
+    lastPage: borrow.lastPage,
+    progress: borrow.progress,
+    endAt: borrow.endAt,
+  });
+}));
+
+app.post("/api/read/:bookId/progress", requireStudent, asyncRoute(async (req, res) => {
+  const book = await store.getBook(req.params.bookId);
+  if (!book) return res.status(404).json({ error: "Reader not found" });
+  const borrow = await store.activeBorrow(req.user.id, book.id);
+  if (!borrow) return res.status(403).json({ error: "Your reading window has expired" });
+  const page = Number(req.body?.page);
+  const progress = Number(req.body?.progress);
+  if (!Number.isInteger(page) || page < 1 || page > book.pageCount || !Number.isFinite(progress)) {
+    return res.status(400).json({ error: "Invalid reading progress" });
+  }
+  await store.saveBorrowProgress(req.user.id, book.id, page, Math.max(0, Math.min(100, Math.round(progress))));
+  res.set("Cache-Control", "no-store");
+  res.json({ ok: true });
+}));
+
+app.get("/api/read/:bookId/page/:n", requireStudent, asyncRoute(async (req, res) => {
+  const book = await store.getBook(req.params.bookId);
+  if (!book || !book.pageCount) return res.status(404).json({ error: "Reader not found" });
+  const token = readReaderToken(req.query.token);
+  if (!token || token.userId !== req.user.id || token.bookId !== book.id) {
+    return res.status(403).json({ error: "Reader session expired" });
+  }
+  const borrow = await store.activeBorrow(req.user.id, book.id);
+  if (!borrow) return res.status(403).json({ error: "Your reading window has expired" });
+  const page = Number(req.params.n);
+  if (!Number.isInteger(page) || page < 1 || page > book.pageCount) return res.status(404).json({ error: "Page not found" });
+  const pageFile = path.join(PDF_PAGE_DIR, book.id, `${page}.jpg`);
+  if (!fs.existsSync(pageFile)) return res.status(404).json({ error: "Page image not found" });
+  res.set({
+    "Cache-Control": "no-store, no-cache, must-revalidate, private",
+    "Pragma": "no-cache",
+    "Content-Disposition": "inline",
+  });
+  res.type("image/jpeg");
+  res.sendFile(pageFile);
 }));
 
 app.use("/api", (req, res) => res.status(404).json({ error: "API route not found" }));

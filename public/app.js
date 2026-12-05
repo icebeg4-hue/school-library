@@ -431,6 +431,25 @@ function openBook(book, orderAfterLogin = false) {
     finally { submit.disabled = false; }
   };
   meta.append(orderButton);
+  if (book.pageCount > 0) {
+    const readButton = make("button", state.language === "en" ? "Read in app" : state.language === "ru" ? "Читать в приложении" : "Ilovada o‘qish", "button button-outline button-wide");
+    readButton.type = "button";
+    readButton.onclick = async () => {
+      if (state.me?.role !== "student") {
+        state.pendingBookId = book.id;
+        closeSheet();
+        showView("profile");
+        setAuthTab("login");
+        toast(t("loginRequired"));
+        return;
+      }
+      try {
+        await api(`/api/read/${encodeURIComponent(book.id)}/start`, { method: "POST" });
+        window.location.assign(`/read/${encodeURIComponent(book.id)}`);
+      } catch (error) { toast(error.message, true); }
+    };
+    meta.append(readButton);
+  }
   root.append(layout, panel, orderForm);
   openSheet();
   if (orderAfterLogin && state.me?.role === "student") orderButton.click();
@@ -745,6 +764,7 @@ function openEditBook(book) {
   form.elements.readingDays.value = String(book.readingDays ?? 30);
   form.elements.cover.value = "";
   form.elements.audio.value = "";
+  if (form.elements.pdf) form.elements.pdf.value = "";
   $(".form-error", form).textContent = "";
   showModal("#editBookModal");
 }
@@ -816,11 +836,13 @@ async function addBook(event) {
   const fields = new FormData(form);
   const cover = $("input[name=cover]", form).files[0];
   const audio = $("input[name=audio]", form).files[0];
+  const pdf = $("input[name=pdf]", form)?.files[0];
   const button = $("button[type=submit]", form);
   button.disabled = true;
   const uploaded = [];
   try {
     if (state.mediaStorage === "vercel-blob") {
+      if (pdf) throw new Error("Virtual PDF upload is available on the self-hosted server with a persistent disk.");
       const coverBlob = cover ? await uploadMedia(cover, "cover") : null;
       if (coverBlob) uploaded.push(coverBlob.url);
       const audioBlob = audio ? await uploadMedia(audio, "audio") : null;
@@ -832,8 +854,8 @@ async function addBook(event) {
       book.readingDays = Number(fields.get("readingDays") || 30);
       delete book.cover;
       delete book.audio;
-      delete book.newCategory;
       delete book.pdf;
+      delete book.newCategory;
       await api("/api/books", {
         method: "POST",
         json: { ...book, coverUrl: coverBlob?.url || null, audioUrl: audioBlob?.url || null },
@@ -841,8 +863,10 @@ async function addBook(event) {
     } else {
       fields.delete("cover");
       fields.delete("audio");
+      fields.delete("pdf");
       if (cover) fields.append("cover", cover);
       if (audio) fields.append("audio", audio);
+      if (pdf) fields.append("pdf", pdf);
       await api("/api/books", { method: "POST", body: fields });
     }
     form.reset();
@@ -860,12 +884,14 @@ async function editBook(event) {
   const fields = new FormData(form);
   const cover = form.elements.cover.files[0];
   const audio = form.elements.audio.files[0];
+  const pdf = form.elements.pdf?.files[0];
   const submit = $("button[type=submit]", form);
   submit.disabled = true;
   $(".form-error", form).textContent = "";
   const uploaded = [];
   try {
     if (state.mediaStorage === "vercel-blob") {
+      if (pdf) throw new Error("Virtual PDF upload is available on the self-hosted server with a persistent disk.");
       const coverBlob = cover ? await uploadMedia(cover, "cover") : null;
       if (coverBlob) uploaded.push(coverBlob.url);
       const audioBlob = audio ? await uploadMedia(audio, "audio") : null;
@@ -873,6 +899,7 @@ async function editBook(event) {
       const book = Object.fromEntries(fields.entries());
       delete book.cover;
       delete book.audio;
+      delete book.pdf;
       book.category = String(book.category || "Boshqa").trim();
       book.description = String(book.description || "").trim();
       book.marathon = fields.has("marathon");
@@ -882,7 +909,7 @@ async function editBook(event) {
         json: { ...book, ...(coverBlob ? { coverUrl: coverBlob.url } : {}), ...(audioBlob ? { audioUrl: audioBlob.url } : {}) },
       });
     } else {
-      for (const name of ["cover", "audio"]) if (!form.elements[name].files.length) fields.delete(name);
+      for (const name of ["cover", "audio", "pdf"]) if (!form.elements[name]?.files.length) fields.delete(name);
       await api(`/api/books/${encodeURIComponent(state.currentEditId)}`, { method: "PUT", body: fields });
     }
     closeModal($("#editBookModal"));
