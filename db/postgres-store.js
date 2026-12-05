@@ -31,7 +31,14 @@ const schema = `
     available INTEGER NOT NULL DEFAULT 1 CHECK (available >= 0 AND available <= copies),
     cover_url TEXT,
     audio_url TEXT,
+    description TEXT NOT NULL DEFAULT '',
+    marathon BOOLEAN NOT NULL DEFAULT FALSE,
+    reading_days INTEGER NOT NULL DEFAULT 30 CHECK (reading_days BETWEEN 1 AND 365),
     added BIGINT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS genres (
+    name TEXT PRIMARY KEY,
+    created_at BIGINT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS orders (
     id TEXT PRIMARY KEY,
@@ -57,6 +64,16 @@ const schema = `
   CREATE INDEX IF NOT EXISTS orders_book_idx ON orders(book_id, status);
   CREATE INDEX IF NOT EXISTS books_category_idx ON books(category, title);
   CREATE INDEX IF NOT EXISTS sessions_expiry_idx ON sessions(expires_at);
+  ALTER TABLE books ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '';
+  ALTER TABLE books ADD COLUMN IF NOT EXISTS marathon BOOLEAN NOT NULL DEFAULT FALSE;
+  ALTER TABLE books ADD COLUMN IF NOT EXISTS reading_days INTEGER NOT NULL DEFAULT 30;
+  DO $$ BEGIN
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_constraint WHERE conname = 'books_reading_days_check'
+    ) THEN
+      ALTER TABLE books ADD CONSTRAINT books_reading_days_check CHECK (reading_days BETWEEN 1 AND 365);
+    END IF;
+  END $$;
 `;
 
 let schemaPromise;
@@ -99,6 +116,7 @@ function toBook(row) {
     id: row.id, title: row.title, author: row.author, category: row.category,
     copies: Number(row.copies), available: Number(row.available),
     coverUrl: row.cover_url, audioUrl: row.audio_url, added: Number(row.added),
+    description: row.description || "", marathon: Boolean(row.marathon), readingDays: Number(row.reading_days || 30),
   };
 }
 function toOrder(row) {
@@ -175,25 +193,27 @@ const store = {
   listBooks,
   allBooks: async () => (await listBooks()).books,
   categories: async () => {
-    const result = await query("SELECT DISTINCT category FROM books ORDER BY category");
-    return result.rows.map((row) => row.category);
+    const result = await query("SELECT name FROM genres UNION SELECT DISTINCT category AS name FROM books ORDER BY name");
+    return result.rows.map((row) => row.name);
   },
   getBook: async (id) => {
     const result = await query("SELECT * FROM books WHERE id = $1", [id]);
     return toBook(result.rows[0]);
   },
   createBook: async (book) => {
+    await query("INSERT INTO genres (name, created_at) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING", [book.category, Date.now()]);
     await query(`
-      INSERT INTO books (id, title, author, category, copies, available, cover_url, audio_url, added)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-    `, [book.id, book.title, book.author, book.category, book.copies, book.available, book.coverUrl, book.audioUrl, book.added]);
+      INSERT INTO books (id, title, author, category, copies, available, cover_url, audio_url, description, marathon, reading_days, added)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+    `, [book.id, book.title, book.author, book.category, book.copies, book.available, book.coverUrl, book.audioUrl, book.description || "", book.marathon ? true : false, book.readingDays || 30, book.added]);
     return store.getBook(book.id);
   },
   updateBook: async (book) => {
+    await query("INSERT INTO genres (name, created_at) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING", [book.category, Date.now()]);
     await query(`
       UPDATE books SET title=$1, author=$2, category=$3, copies=$4, available=$5,
-        cover_url=$6, audio_url=$7 WHERE id=$8
-    `, [book.title, book.author, book.category, book.copies, book.available, book.coverUrl, book.audioUrl, book.id]);
+        cover_url=$6, audio_url=$7, description=$8, marathon=$9, reading_days=$10 WHERE id=$11
+    `, [book.title, book.author, book.category, book.copies, book.available, book.coverUrl, book.audioUrl, book.description || "", book.marathon ? true : false, book.readingDays || 30, book.id]);
     return store.getBook(book.id);
   },
   deleteBook: (id) => transaction(async (client) => {

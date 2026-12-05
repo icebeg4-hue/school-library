@@ -80,7 +80,14 @@ db.exec(`
     available INTEGER NOT NULL DEFAULT 1 CHECK (available >= 0 AND available <= copies),
     cover_url TEXT,
     audio_url TEXT,
+    description TEXT NOT NULL DEFAULT '',
+    marathon INTEGER NOT NULL DEFAULT 0 CHECK (marathon IN (0, 1)),
+    reading_days INTEGER NOT NULL DEFAULT 30 CHECK (reading_days BETWEEN 1 AND 365),
     added INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS genres (
+    name TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS orders (
     id TEXT PRIMARY KEY,
@@ -107,6 +114,15 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS books_category_idx ON books(category, title);
   CREATE INDEX IF NOT EXISTS sessions_expiry_idx ON sessions(expires_at);
 `);
+
+const bookColumns = db.prepare("PRAGMA table_info(books)").all().map((column) => column.name);
+for (const [column, definition] of [
+  ["description", "TEXT NOT NULL DEFAULT ''"],
+  ["marathon", "INTEGER NOT NULL DEFAULT 0 CHECK (marathon IN (0, 1))"],
+  ["reading_days", "INTEGER NOT NULL DEFAULT 30 CHECK (reading_days BETWEEN 1 AND 365)"],
+]) {
+  if (!bookColumns.includes(column)) db.exec(`ALTER TABLE books ADD COLUMN ${column} ${definition}`);
+}
 
 function importLegacyJson() {
   const migration = db.prepare("SELECT name FROM schema_migrations WHERE name = ?").get("legacy-json-v1");
@@ -190,6 +206,7 @@ function toBook(row) {
   return {
     id: row.id, title: row.title, author: row.author, category: row.category,
     copies: row.copies, available: row.available, coverUrl: row.cover_url, audioUrl: row.audio_url, added: row.added,
+    description: row.description || "", marathon: Boolean(row.marathon), readingDays: Number(row.reading_days || 30),
   };
 }
 function toOrder(row) {
@@ -233,7 +250,8 @@ function listStudents() {
   }));
 }
 function listCategories() {
-  return db.prepare("SELECT DISTINCT category FROM books ORDER BY category").all().map((row) => row.category);
+  const rows = db.prepare("SELECT name FROM genres UNION SELECT DISTINCT category AS name FROM books ORDER BY name").all();
+  return rows.map((row) => row.name).filter(Boolean);
 }
 function weeklyStats() {
   const start = Date.now() - 6 * 864e5;
@@ -257,17 +275,20 @@ const store = {
   categories: listCategories,
   getBook: (id) => { const row = db.prepare("SELECT * FROM books WHERE id = ?").get(id); return row ? toBook(row) : null; },
   createBook: (book) => {
+    db.prepare("INSERT OR IGNORE INTO genres (name, created_at) VALUES (?, ?)").run(book.category, Date.now());
     db.prepare(`
-      INSERT INTO books (id, title, author, category, copies, available, cover_url, audio_url, added)
-      VALUES (@id, @title, @author, @category, @copies, @available, @cover_url, @audio_url, @added)
-    `).run({ ...book, cover_url: book.coverUrl, audio_url: book.audioUrl });
+      INSERT INTO books (id, title, author, category, copies, available, cover_url, audio_url, description, marathon, reading_days, added)
+      VALUES (@id, @title, @author, @category, @copies, @available, @cover_url, @audio_url, @description, @marathon, @reading_days, @added)
+    `).run({ ...book, cover_url: book.coverUrl, audio_url: book.audioUrl, description: book.description || "", marathon: book.marathon ? 1 : 0, reading_days: book.readingDays || 30 });
     return store.getBook(book.id);
   },
   updateBook: (book) => {
+    db.prepare("INSERT OR IGNORE INTO genres (name, created_at) VALUES (?, ?)").run(book.category, Date.now());
     db.prepare(`
       UPDATE books SET title=@title, author=@author, category=@category, copies=@copies,
-        available=@available, cover_url=@cover_url, audio_url=@audio_url WHERE id=@id
-    `).run({ ...book, cover_url: book.coverUrl, audio_url: book.audioUrl });
+        available=@available, cover_url=@cover_url, audio_url=@audio_url,
+        description=@description, marathon=@marathon, reading_days=@reading_days WHERE id=@id
+    `).run({ ...book, cover_url: book.coverUrl, audio_url: book.audioUrl, description: book.description || "", marathon: book.marathon ? 1 : 0, reading_days: book.readingDays || 30 });
     return store.getBook(book.id);
   },
   deleteBook: (id) => db.transaction(() => {

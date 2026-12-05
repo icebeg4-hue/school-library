@@ -24,6 +24,8 @@
     <nav class="desktop-nav" aria-label="Asosiy navigatsiya">
       <button class="nav-link active" data-view="books" data-i18n="navBooks">Kitoblar</button>
       <button class="nav-link" data-view="audio" data-i18n="navAudio">Audio</button>
+      <button class="nav-link" data-view="marathon" data-i18n="navMarathon">Marathon</button>
+      <button class="nav-link" data-view="ranking" data-i18n="navRanking">Reyting</button>
       <button class="nav-link" data-view="orders" data-i18n="navOrders">Buyurtmalarim</button>
       <button class="nav-link" data-view="profile" data-i18n="navProfile">Profil</button>
     </nav>
@@ -82,6 +84,16 @@
         <h3 data-i18n="emptyBooksTitle">Bu yerda hozircha kitob yo'q</h3>
         <p data-i18n="emptyBooksText">Qidiruvni o'zgartiring yoki kutubxonachi yangi kitob qo'shishini kuting.</p>
       </div>
+    </section>
+
+    <section class="view" id="marathonView" aria-labelledby="marathonTitle">
+      <div class="section-heading page-heading"><div><p class="eyebrow" data-i18n="marathonEyebrow">O‘QISH SARLASHUVI</p><h1 id="marathonTitle" data-i18n="navMarathon">Marathon</h1><p class="section-lead" data-i18n="marathonSoon">Marathon tez orada boshlanadi.</p></div></div>
+      <div class="empty-state"><span class="empty-illustration" aria-hidden="true">🏁</span><h3 data-i18n="marathonComingTitle">Marathon tayyorlanmoqda</h3><p data-i18n="marathonComingText">Kutubxonachi 5 kitoblik saralashni boshlaganda shu yerda ko‘rinadi.</p></div>
+    </section>
+
+    <section class="view" id="rankingView" aria-labelledby="rankingTitle">
+      <div class="section-heading page-heading"><div><p class="eyebrow" data-i18n="rankingEyebrow">ENG FAOL KITOBXONLAR</p><h1 id="rankingTitle" data-i18n="navRanking">Reyting</h1><p class="section-lead" data-i18n="rankingSoon">Natijalar tez kunda e’lon qilinadi.</p></div></div>
+      <div class="empty-state"><span class="empty-illustration" aria-hidden="true">🏆</span><h3 data-i18n="rankingComingTitle">Reyting tayyorlanmoqda</h3><p data-i18n="rankingComingText">Quiz natijalari tasdiqlangach, eng faol o‘quvchilar ko‘rinadi.</p></div>
     </section>
 
     <section class="view" id="audioView" aria-labelledby="audioTitle">
@@ -153,7 +165,10 @@
         <form class="admin-add-form" id="addBookForm">
           <h2>Yangi kitob qo'shish</h2>
           <div class="form-columns"><label class="field"><span>Nomi</span><input name="title" placeholder=" " maxlength="120" required></label><label class="field"><span>Muallif</span><input name="author" placeholder=" " maxlength="80"></label></div>
-          <div class="form-columns"><label class="field"><span>Kategoriya</span><input name="category" placeholder=" " maxlength="50"></label><label class="field"><span>Nusxalar soni</span><input name="copies" type="number" min="0" max="10000" value="1" required></label></div>
+          <div class="form-columns"><label class="field"><span>Janr / kategoriya</span><select name="category" id="addBookCategory" required></select></label><label class="field"><span>Yangi janr (ixtiyoriy)</span><input name="newCategory" placeholder="Masalan: Fantastika" maxlength="50"></label></div>
+          <div class="form-columns"><label class="field"><span>Nusxalar soni</span><input name="copies" type="number" min="0" max="10000" value="1" required></label><label class="field"><span>PDF o‘qish oynasi (kun)</span><input name="readingDays" type="number" min="1" max="365" value="30" required></label></div>
+          <label class="field"><span>Tavsif</span><textarea name="description" placeholder=" " maxlength="2000" rows="4"></textarea></label>
+          <div class="form-columns"><label class="check-field"><input name="marathon" type="checkbox"><span>Marathon kitobi</span></label><label class="field"><span>PDF (keyingi bosqichda qo‘llanadi)</span><input name="pdf" type="file" accept="application/pdf" disabled></label></div>
           <div class="form-columns"><label class="field"><span>Muqova (ixtiyoriy)</span><input name="cover" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label><label class="field"><span>Audio fayl — MP3, M4A, WAV, OGG, WEBM (ixtiyoriy)</span><input name="audio" type="file" accept="audio/mpeg,audio/mp4,audio/x-m4a,audio/wav,audio/x-wav,audio/ogg,audio/webm"></label></div>
           <button class="button button-dark" type="submit">Kitob qo'shish</button>
         </form>
@@ -168,8 +183,9 @@
 
   <nav class="bottom-nav" aria-label="Mobil navigatsiya">
     <button class="bottom-link active" data-view="books"><span aria-hidden="true">▤</span><small data-i18n="navBooks">Kitoblar</small></button>
-    <button class="bottom-link" data-view="audio"><span aria-hidden="true">♫</span><small data-i18n="navAudio">Audio</small></button>
-    <button class="bottom-link" data-view="orders"><span aria-hidden="true">⌑</span><small data-i18n="navOrders">Buyurtmalarim</small></button>
+    <button class="bottom-link" data-view="marathon"><span aria-hidden="true">🏁</span><small data-i18n="navMarathon">Marathon</small></button>
+    <button class="bottom-link" data-view="ranking"><span aria-hidden="true">🏆</span><small data-i18n="navRanking">Reyting</small></button>
+    <button class="bottom-link" data-view="orders"><span aria-hidden="true">⌑</span><small data-i18n="navOrders">Buyurtmalar</small></button>
     <button class="bottom-link" data-view="profile"><span aria-hidden="true">◉</span><small data-i18n="navProfile">Profil</small></button>
   </nav>
 
@@ -204,6 +220,9 @@
         <label class="field"><span>Muallif</span><input name="author" placeholder=" " maxlength="80" required></label>
         <label class="field"><span>Kategoriya</span><input name="category" placeholder=" " maxlength="50" required></label>
         <label class="field"><span>Nusxalar soni</span><input name="copies" type="number" min="0" max="10000" required></label>
+        <label class="field"><span>Tavsif</span><textarea name="description" maxlength="2000" rows="4" placeholder=" "></textarea></label>
+        <label class="check-field"><input name="marathon" type="checkbox"><span>Marathon kitobi</span></label>
+        <label class="field"><span>PDF o‘qish oynasi (kun)</span><input name="readingDays" type="number" min="1" max="365" required></label>
         <label class="field"><span>Yangi muqova (ixtiyoriy)</span><input name="cover" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label>
         <label class="field"><span>Yangi audio — MP3, M4A, WAV, OGG, WEBM (ixtiyoriy)</span><input name="audio" type="file" accept="audio/mpeg,audio/mp4,audio/x-m4a,audio/wav,audio/x-wav,audio/ogg,audio/webm"></label>
         <p class="form-error" aria-live="polite"></p><button class="button button-dark button-wide" type="submit">Saqlash</button>

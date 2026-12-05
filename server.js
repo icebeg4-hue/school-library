@@ -236,6 +236,13 @@ function parseCopies(value, fallback = 1) {
   const copies = value === undefined || value === "" ? fallback : Number(value);
   return Number.isInteger(copies) && copies >= 0 && copies <= 10000 ? copies : null;
 }
+function parseReadingDays(value, fallback = 30) {
+  const days = value === undefined || value === "" ? fallback : Number(value);
+  return Number.isInteger(days) && days >= 1 && days <= 365 ? days : null;
+}
+function parseMarathon(value) {
+  return value === true || value === "true" || value === "1" || value === "on";
+}
 function parsePage(req) {
   const limit = Number(req.query.limit);
   const offset = Number(req.query.offset);
@@ -247,6 +254,7 @@ function publicBook(book) {
     id: book.id, title: book.title, author: book.author, category: book.category,
     copies: book.copies, available: book.available, coverUrl: book.coverUrl,
     audioUrl: book.audioUrl, added: book.added,
+    description: book.description || "", marathon: Boolean(book.marathon), readingDays: Number(book.readingDays || 30),
   };
 }
 
@@ -440,10 +448,13 @@ app.post("/api/books", requireAdmin, bookUpload, asyncRoute(async (req, res) => 
   const title = cleanText(req.body?.title, 120);
   const author = cleanText(req.body?.author, 80) || "Unknown";
   const category = cleanText(req.body?.category, 50) || "Boshqa";
+  const description = cleanText(req.body?.description, 2000);
+  const marathon = parseMarathon(req.body?.marathon);
+  const readingDays = parseReadingDays(req.body?.readingDays, 30);
   const copies = parseCopies(req.body?.copies, 1);
-  if (!title || copies === null) {
+  if (!title || copies === null || readingDays === null) {
     await removeUploadedFiles(req.files);
-    return res.status(400).json({ error: !title ? "Title required" : "Copies must be a whole number from 0 to 10000" });
+    return res.status(400).json({ error: !title ? "Title required" : copies === null ? "Copies must be a whole number from 0 to 10000" : "Reading window must be from 1 to 365 days" });
   }
   const files = req.files || {};
   const requestedUrls = [req.body?.coverUrl, req.body?.audioUrl].filter(Boolean);
@@ -457,6 +468,7 @@ app.post("/api/books", requireAdmin, bookUpload, asyncRoute(async (req, res) => 
     audioUrl = files.audio ? await storeUploadedFile(files.audio[0], "audio") : (IS_VERCEL ? req.body?.audioUrl || null : null);
     const book = {
       id: uid(), title, author, category, copies, available: copies, added: Date.now(), coverUrl, audioUrl,
+      description, marathon, readingDays,
     };
     res.status(201).json(await store.createBook(book));
   } catch (error) {
@@ -476,10 +488,13 @@ app.put("/api/books/:id", requireAdmin, bookUpload, asyncRoute(async (req, res) 
   const title = req.body?.title === undefined ? previous.title : cleanText(req.body.title, 120);
   const author = req.body?.author === undefined ? previous.author : (cleanText(req.body.author, 80) || "Unknown");
   const category = req.body?.category === undefined ? previous.category : (cleanText(req.body.category, 50) || "Boshqa");
+  const description = req.body?.description === undefined ? (previous.description || "") : cleanText(req.body.description, 2000);
+  const marathon = req.body?.marathon === undefined ? Boolean(previous.marathon) : parseMarathon(req.body.marathon);
+  const readingDays = parseReadingDays(req.body?.readingDays, previous.readingDays || 30);
   const copies = parseCopies(req.body?.copies, previous.copies);
-  if (!title || copies === null) {
+  if (!title || copies === null || readingDays === null) {
     await removeUploadedFiles(req.files);
-    return res.status(400).json({ error: !title ? "Title required" : "Copies must be a whole number from 0 to 10000" });
+    return res.status(400).json({ error: !title ? "Title required" : copies === null ? "Copies must be a whole number from 0 to 10000" : "Reading window must be from 1 to 365 days" });
   }
   const activeOrders = previous.copies - previous.available;
   if (copies < activeOrders) {
@@ -496,7 +511,7 @@ app.put("/api/books/:id", requireAdmin, bookUpload, asyncRoute(async (req, res) 
   try {
     coverUrl = files.cover ? await storeUploadedFile(files.cover[0], "cover") : (IS_VERCEL ? req.body?.coverUrl || previous.coverUrl : previous.coverUrl);
     audioUrl = files.audio ? await storeUploadedFile(files.audio[0], "audio") : (IS_VERCEL ? req.body?.audioUrl || previous.audioUrl : previous.audioUrl);
-    const updated = await store.updateBook({ ...previous, id: previous.id, title, author, category, copies, available: copies - activeOrders, coverUrl, audioUrl });
+    const updated = await store.updateBook({ ...previous, id: previous.id, title, author, category, copies, available: copies - activeOrders, coverUrl, audioUrl, description, marathon, readingDays });
     if (coverUrl !== previous.coverUrl) await removeFile(previous.coverUrl);
     if (audioUrl !== previous.audioUrl) await removeFile(previous.audioUrl);
     res.json(updated);

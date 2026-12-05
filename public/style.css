@@ -169,6 +169,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .field { position: relative; display: grid; gap: 6px; color: var(--muted); font-size: 10px; font-weight: 600; }
 .field > span:first-child { position: absolute; z-index: 1; top: 15px; left: 12px; padding: 0 2px; pointer-events: none; transition: top .18s, left .18s, background .18s, font-size .18s; }
 .field input { width: 100%; min-height: 45px; padding: 12px 12px 0; border: 1px solid var(--line); border-radius: 11px; outline: 0; background: var(--paper); color: var(--ink); font-size: 12px; transition: border-color .2s, box-shadow .2s; }
+.field select, .field textarea { width: 100%; border: 1px solid var(--line); border-radius: 11px; outline: 0; background: var(--paper); color: var(--ink); font-size: 12px; }
+.field select { min-height: 45px; padding: 10px 12px; }
+.field textarea { min-height: 92px; resize: vertical; padding: 16px 12px 10px; }
+.check-field { display: flex; align-items: center; gap: 9px; min-height: 45px; padding: 0 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--paper); font-size: 12px; }
+.check-field input { width: 18px; height: 18px; accent-color: var(--green); }
 .field:focus-within > span:first-child, .field:has(input:not(:placeholder-shown)) > span:first-child { top: -5px; left: 9px; padding: 0 4px; background: var(--surface-solid); font-size: 8px; }
 .field input:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(43,117,97,.11); }
 .field input::placeholder { color: var(--muted); opacity: .65; }
@@ -351,9 +356,9 @@ tr:last-child td { border-bottom: 0; }
   .profile-note { margin-top: 14px; font-size: 9px; }
   .auth-card { padding: 18px; border-radius: 18px; }
   .download-wrap { grid-column: 1; justify-content: center; margin: -1px 0 3px; }
-  .bottom-nav { position: fixed; z-index: 10; right: 10px; bottom: max(9px, env(safe-area-inset-bottom)); left: 10px; display: grid; grid-template-columns: repeat(4, 1fr); padding: 7px; border: 1px solid var(--line); border-radius: 20px; background: var(--topbar); box-shadow: 0 10px 35px rgba(15,35,27,.12); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
+  .bottom-nav { position: fixed; z-index: 10; right: 8px; bottom: max(9px, env(safe-area-inset-bottom)); left: 8px; display: grid; grid-template-columns: repeat(5, 1fr); padding: 6px; border: 1px solid var(--line); border-radius: 20px; background: var(--topbar); box-shadow: 0 10px 35px rgba(15,35,27,.12); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
   .bottom-link { display: flex; align-items: center; flex-direction: column; justify-content: center; gap: 4px; min-height: 56px; padding: 6px 3px; border-radius: 14px; color: var(--muted); }
-  .bottom-link > span { font-size: 19px; line-height: 1; }.bottom-link small { font-size: 11px; font-weight: 700; }
+  .bottom-link > span { font-size: 19px; line-height: 1; }  .bottom-link small { max-width: 58px; overflow: hidden; font-size: 10px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
   .bottom-link.active { background: var(--green-soft); color: var(--ink); }
   .detail-sheet { max-height: 91vh; padding: 25px 20px max(21px, env(safe-area-inset-bottom)); border-radius: 22px 22px 0 0; }
   .sheet-handle { position: absolute; top: 9px; left: calc(50% - 19px); display: block; width: 38px; height: 4px; border-radius: 9px; background: var(--line); }

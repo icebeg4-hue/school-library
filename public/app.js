@@ -6,7 +6,9 @@ const palette = [
 ];
 const copy = {
   uz: {
-    navBooks: "Kitoblar", navAudio: "Audio", navOrders: "Buyurtmalarim", navProfile: "Profil",
+    navBooks: "Kitoblar", navAudio: "Audio", navMarathon: "Marathon", navRanking: "Reyting", navOrders: "Buyurtmalarim", navProfile: "Profil",
+    marathonEyebrow: "O‘QISH SARLASHUVI", marathonSoon: "Marathon tez orada boshlanadi.", marathonComingTitle: "Marathon tayyorlanmoqda", marathonComingText: "Kutubxonachi 5 kitoblik saralashni boshlaganda shu yerda ko‘rinadi.",
+    rankingEyebrow: "ENG FAOL KITOBXONLAR", rankingSoon: "Natijalar tez kunda e’lon qilinadi.", rankingComingTitle: "Reyting tayyorlanmoqda", rankingComingText: "Quiz natijalari tasdiqlangach, eng faol o‘quvchilar ko‘rinadi.",
     adminPanel: "Admin paneli", logout: "Chiqish", welcomeKicker: "Bugun nimani o'qiymiz?",
     heroTitle: "Yangi olamlar<br>bir sahifadan boshlanadi.", heroText: "Kutubxonadagi kitoblarni ko'ring, yoqqanini tanlang va o'qish muddatini belgilang.",
     exploreBooks: "Kitoblarni ko'rish", catalogEyebrow: "KUTUBXONA JAVONI", catalogTitle: "O'zingizga mos kitob toping",
@@ -44,7 +46,9 @@ const copy = {
     loadMore: "Ko'proq ko'rish",
   },
   en: {
-    navBooks: "Books", navAudio: "Audio", navOrders: "My orders", navProfile: "Profile", adminPanel: "Admin panel", logout: "Log out",
+    navBooks: "Books", navAudio: "Audio", navMarathon: "Marathon", navRanking: "Ranking", navOrders: "My orders", navProfile: "Profile", adminPanel: "Admin panel", logout: "Log out",
+    marathonEyebrow: "READING CHALLENGE", marathonSoon: "The marathon is coming soon.", marathonComingTitle: "Marathon in preparation", marathonComingText: "It will appear here when the librarian starts the five-book challenge.",
+    rankingEyebrow: "TOP READERS", rankingSoon: "Results are coming soon.", rankingComingTitle: "Ranking in preparation", rankingComingText: "Active readers will appear after quiz results are confirmed.",
     welcomeKicker: "What shall we read today?", heroTitle: "New worlds begin<br>on a single page.", heroText: "Explore the library, choose a book, and set your reading days.",
     exploreBooks: "Browse books", catalogEyebrow: "THE LIBRARY SHELF", catalogTitle: "Find a book for you", searchPlaceholder: "Search by title or author",
     audioOnly: "Audio books", emptyBooksTitle: "No books here yet", emptyBooksText: "Try another search or check back when the librarian adds new books.",
@@ -77,7 +81,9 @@ const copy = {
     loadMore: "Load more",
   },
   ru: {
-    navBooks: "Книги", navAudio: "Аудио", navOrders: "Мои заказы", navProfile: "Профиль", adminPanel: "Панель админа", logout: "Выйти",
+    navBooks: "Книги", navAudio: "Аудио", navMarathon: "Марафон", navRanking: "Рейтинг", navOrders: "Мои заказы", navProfile: "Профиль", adminPanel: "Панель админа", logout: "Выйти",
+    marathonEyebrow: "ЧИТАТЕЛЬСКИЙ ВЫЗОВ", marathonSoon: "Марафон скоро начнётся.", marathonComingTitle: "Марафон готовится", marathonComingText: "Он появится здесь, когда библиотекарь начнёт марафон из пяти книг.",
+    rankingEyebrow: "АКТИВНЫЕ ЧИТАТЕЛИ", rankingSoon: "Результаты появятся скоро.", rankingComingTitle: "Рейтинг готовится", rankingComingText: "Активные читатели появятся после подтверждения результатов викторин.",
     welcomeKicker: "Что будем читать сегодня?", heroTitle: "Новые миры начинаются<br>с одной страницы.", heroText: "Выбирайте книги библиотеки и указывайте срок чтения.",
     exploreBooks: "Смотреть книги", catalogEyebrow: "ПОЛКА БИБЛИОТЕКИ", catalogTitle: "Найдите свою книгу",
     searchPlaceholder: "Поиск по названию или автору", audioOnly: "Аудиокниги",
@@ -205,6 +211,18 @@ function renderCategories() {
   const host = $("#categoryChips");
   host.replaceChildren();
   const categories = state.categories.length ? state.categories : [...new Set(state.books.map(categoryName))];
+  const bookCategory = $("#addBookCategory");
+  if (bookCategory) {
+    const current = bookCategory.value;
+    bookCategory.replaceChildren();
+    ["Boshqa", ...categories.filter((category) => category !== "Boshqa")].forEach((category) => {
+      const option = document.createElement("option");
+      option.value = category;
+      option.textContent = category;
+      bookCategory.append(option);
+    });
+    if (categories.includes(current)) bookCategory.value = current;
+  }
   if (categories.length < 2) return;
   const list = [["all", t("categoryAll")], ...categories.map((category) => [category, category])];
   list.forEach(([key, title]) => {
@@ -722,6 +740,9 @@ function openEditBook(book) {
   form.elements.author.value = book.author || "";
   form.elements.category.value = book.category || "";
   form.elements.copies.value = String(book.copies ?? 1);
+  form.elements.description.value = book.description || "";
+  form.elements.marathon.checked = Boolean(book.marathon);
+  form.elements.readingDays.value = String(book.readingDays ?? 30);
   form.elements.cover.value = "";
   form.elements.audio.value = "";
   $(".form-error", form).textContent = "";
@@ -805,8 +826,14 @@ async function addBook(event) {
       const audioBlob = audio ? await uploadMedia(audio, "audio") : null;
       if (audioBlob) uploaded.push(audioBlob.url);
       const book = Object.fromEntries(fields.entries());
+      book.category = String(fields.get("newCategory") || fields.get("category") || "Boshqa").trim();
+      book.description = String(fields.get("description") || "").trim();
+      book.marathon = fields.has("marathon");
+      book.readingDays = Number(fields.get("readingDays") || 30);
       delete book.cover;
       delete book.audio;
+      delete book.newCategory;
+      delete book.pdf;
       await api("/api/books", {
         method: "POST",
         json: { ...book, coverUrl: coverBlob?.url || null, audioUrl: audioBlob?.url || null },
@@ -846,6 +873,10 @@ async function editBook(event) {
       const book = Object.fromEntries(fields.entries());
       delete book.cover;
       delete book.audio;
+      book.category = String(book.category || "Boshqa").trim();
+      book.description = String(book.description || "").trim();
+      book.marathon = fields.has("marathon");
+      book.readingDays = Number(fields.get("readingDays") || 30);
       await api(`/api/books/${encodeURIComponent(state.currentEditId)}`, {
         method: "PUT",
         json: { ...book, ...(coverBlob ? { coverUrl: coverBlob.url } : {}), ...(audioBlob ? { audioUrl: audioBlob.url } : {}) },
