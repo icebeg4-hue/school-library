@@ -371,13 +371,17 @@ tr:last-child td { border-bottom: 0; }
 }
 @media (max-width: 680px) {
   :root { --font: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; --display: var(--font); }
-  body { font-size: 16px; }
-  .topbar { min-height: 63px; padding: calc(8px + env(safe-area-inset-top, 0px)) 16px 8px; }
+  body { font-size: 16px; overflow-x: hidden; overscroll-behavior-y: none; -webkit-tap-highlight-color: transparent; }
+  button, a, input, select, textarea { touch-action: manipulation; }
+  .topbar { min-height: calc(63px + env(safe-area-inset-top)); padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 8px; gap: 8px; }
   .brand { gap: 9px; }.brand-mark { width: 34px; height: 34px; }
   .brand strong { font-size: 17px; }.brand small { font-size: 11px; }
   .desktop-nav { display: none; }
-  .top-actions { gap: 6px; }.admin-open { display: none; }
-  .app-main { width: calc(100% - 30px); padding: 17px 0 102px; }
+  .top-actions { gap: 5px; }.admin-open { display: none; }
+  .top-actions .language-select { width: 48px; height: 40px; }
+  .top-actions .icon-button { width: 40px; height: 40px; }
+  .top-actions #logoutButton { min-width: 42px; min-height: 40px; padding: 0 8px; font-size: 10px; }
+  .app-main { width: calc(100% - 24px); max-width: 100%; padding: 12px 0 calc(96px + env(safe-area-inset-bottom)); }
   .welcome-band { display: block; min-height: 300px; padding: 25px 22px; border-radius: 21px; }
   .welcome-copy { max-width: 75%; }
   .welcome-band h1 { margin-top: 16px; font-size: 31px; }
@@ -412,7 +416,22 @@ tr:last-child td { border-bottom: 0; }
   .profile-intro p { max-width: 310px; font-size: 14px; }
   .profile-note { margin-top: 14px; font-size: 9px; }
   .auth-card { padding: 18px; border-radius: 18px; }
+  .auth-tab { min-height: 44px; font-size: 14px; }
+  .stay-signed { min-height: 44px; font-size: 13px; }
+  .password-toggle { width: 38px; height: 38px; }
+  .form-error { min-height: 18px; font-size: 13px; }
+  .strength-meter small { font-size: 11px; }
   .download-wrap { grid-column: 1; justify-content: center; margin: -1px 0 3px; }
+  .download-button { min-height: 44px; padding-right: 15px; font-size: 12px; }
+  .download-meta { font-size: 10px; }
+  .admin-entry { min-height: 44px; font-size: 12px; }
+  .signed-profile { width: 100%; }
+  .signed-card { align-items: center; padding: 16px; border-radius: 18px; }
+  .avatar { width: 48px; height: 48px; border-radius: 16px; }
+  .signed-card h2 { font-size: 18px; }
+  .signed-card p { font-size: 13px; }
+  .signed-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .signed-actions .button, .signed-actions .download-button { min-height: 48px; justify-content: center; }
   .bottom-nav { position: fixed; z-index: 10; right: 8px; bottom: max(9px, env(safe-area-inset-bottom)); left: 8px; display: grid; grid-template-columns: repeat(5, 1fr); padding: 6px; border: 1px solid var(--line); border-radius: 20px; background: var(--topbar); box-shadow: 0 10px 35px rgba(15,35,27,.12); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
   .bottom-link { display: flex; align-items: center; flex-direction: column; justify-content: center; gap: 4px; min-height: 56px; padding: 6px 3px; border-radius: 14px; color: var(--muted); }
   .bottom-link > span { font-size: 19px; line-height: 1; }  .bottom-link small { max-width: 58px; overflow: hidden; font-size: 10px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
@@ -422,11 +441,16 @@ tr:last-child td { border-bottom: 0; }
   .detail-layout { grid-template-columns: 112px 1fr; gap: 15px; padding-top: 12px; }
   .detail-cover { height: 158px; border-radius: 9px; }
   .detail-cover .cover-placeholder { font-size: 13px; }
-  .detail-meta { padding-top: 6px; }.detail-meta h2 { font-size: 21px; }.detail-meta .detail-author { margin: 5px 0 10px; font-size: 10px; }
-  .detail-meta .eyebrow { margin-bottom: 5px; font-size: 8px; }
+  .detail-meta { min-width: 0; padding-top: 6px; }.detail-meta h2 { font-size: 21px; overflow-wrap: anywhere; }.detail-meta .detail-author { margin: 5px 0 10px; font-size: 12px; }
+  .detail-meta .eyebrow { margin-bottom: 5px; font-size: 9px; }
+  .detail-meta .button { width: 100%; min-height: 48px; font-size: 12px; }
   .detail-audio { grid-column: 1 / -1; margin: 12px 0; }
   .detail-order { grid-column: 1 / -1; gap: 9px; margin-top: 10px; }
   .order-card { padding: 14px; }
+  .order-card { grid-template-columns: 1fr; gap: 10px; }
+  .order-card h3 { font-size: 16px; }
+  .order-card p { font-size: 12px; line-height: 1.45; }
+  .order-card .status-badge { justify-self: start; min-height: 32px; font-size: 12px; }
   .toast-region { right: 15px; bottom: calc(81px + env(safe-area-inset-bottom)); left: 15px; justify-items: center; }
   .admin-pane, .admin-add-form { padding: 16px; border-radius: 18px; }
   .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -482,8 +506,36 @@ tr:last-child td { border-bottom: 0; }
   .ranking-row { grid-template-columns: 42px 1fr 52px 38px; min-height: 68px; }
 }
 @media (max-width: 390px) {
-  .brand small { font-size: 9px; }.language-select { width: 47px; }.icon-button { width: 35px; height: 35px; }
-  .welcome-copy { max-width: 82%; }.welcome-band h1 { font-size: 28px; }.book-art { right: -129px; opacity: .62; }
+  .brand small { display: none; }.brand strong { font-size: 15px; }
+  .brand-mark { width: 32px; height: 32px; }
+  .language-select { width: 45px; }.icon-button { width: 38px; height: 38px; }
+  .top-actions { gap: 4px; }
+  .top-actions #logoutButton { max-width: 38px; overflow: hidden; padding: 0 5px; }
+  .app-main { width: calc(100% - 20px); }
+  .welcome-band { min-height: 278px; padding: 22px 18px; }
+  .welcome-copy { max-width: 88%; }
+  .welcome-band h1 { font-size: 27px; }
+  .welcome-band p { font-size: 13px; }
+  .book-grid { grid-template-columns: 1fr; gap: 12px; }
+  .book-cover { height: 220px; }
+  .book-title { min-height: auto; font-size: 16px; }
+  .book-author { font-size: 13px; }
+  .book-card-action { min-height: 44px; font-size: 13px; }
+  .bottom-nav { right: 6px; bottom: max(6px, env(safe-area-inset-bottom)); left: 6px; padding: 5px; }
+  .bottom-link { min-height: 54px; }.bottom-link small { max-width: 52px; font-size: 9px; }
+  .profile-intro { min-height: 175px; }
+  .profile-intro h2 { font-size: 19px; }
+  .profile-intro p { font-size: 13px; }
+  .auth-card { padding: 16px; }
+  .detail-sheet { max-height: 94vh; }
+}
+@media (max-height: 620px) {
+  .welcome-band { min-height: 238px; }
+  .welcome-band h1 { font-size: 25px; }
+  .welcome-band p { display: none; }
+  .detail-sheet { max-height: 96vh; }
+  .dialog-card { max-height: 94vh; }
+  .reader-dock { bottom: max(5px, env(safe-area-inset-bottom)); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
