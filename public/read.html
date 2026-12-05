@@ -15,10 +15,18 @@
     <button class="reader-menu" id="readerMenu" type="button" aria-label="Sozlamalar">•••</button>
   </header>
   <div class="reader-progress"><span id="readerProgressBar"></span></div>
+  <div class="reader-brightness" id="readerBrightnessOverlay" aria-hidden="true"></div>
   <main class="reader-main" id="readerMain" aria-live="polite">
     <div class="reader-loading" id="readerLoading">Sahifa tayyorlanmoqda…</div>
     <div class="reader-pages vertical" id="readerPages"></div>
   </main>
+  <nav class="reader-dock" aria-label="Kitob o‘qish boshqaruvi">
+    <button type="button" id="readerModeVertical" aria-label="Vertikal rejim">↕</button>
+    <button type="button" id="readerPrevious" aria-label="Oldingi sahifa">‹</button>
+    <span id="readerDockPage">1 / 1</span>
+    <button type="button" id="readerNext" aria-label="Keyingi sahifa">›</button>
+    <button type="button" id="readerZoomOut" aria-label="Kichraytirish">−</button>
+  </nav>
   <aside class="reader-settings" id="readerSettings" aria-hidden="true">
     <button class="reader-settings-close" id="readerSettingsClose" type="button">×</button>
     <h2>O‘qish sozlamalari</h2>
@@ -30,6 +38,9 @@
     </label>
     <label>Masshtab
       <input id="readerZoom" type="range" min="70" max="140" value="100">
+    </label>
+    <label>Yorug‘lik
+      <input id="readerBrightness" type="range" min="70" max="100" value="100">
     </label>
   </aside>
   <div class="reader-watermark" id="readerWatermark" aria-hidden="true"></div>

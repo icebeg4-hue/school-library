@@ -33,7 +33,7 @@ const copy = {
     loginSuccess: "Xush kelibsiz!", registerSuccess: "Hisobingiz yaratildi", loggedOut: "Hisobdan chiqdingiz",
     invalidPhone: "Telefon raqamini +998 90 123 45 67 ko'rinishida kiriting.",
     passwordMismatch: "Parollar mos kelmadi.", passwordMin: "Parol kamida 6 ta belgidan iborat bo'lishi kerak.",
-    downloadUnavailable: "Ilova fayli hozircha tayyor emas.", downloadSize: "Ilova · {version} · {size}",
+    downloadUnavailable: "Brauzer hozir PWA o‘rnatishni qo‘llamaydi.", downloadSize: "Ilova · {version}",
     loginRequired: "Buyurtma berish uchun avval hisobingizga kiring.", statusNew: "Yangi", statusTaken: "Olingan",
     statusReturned: "Qaytarilgan", dueToday: "Bugun qaytarish kerak", daysLeft: "{days} kun qoldi",
     overdue: "{days} kun kechikdi", returnDate: "Qaytarish muddati", orderDate: "Buyurtma sanasi",
@@ -68,7 +68,7 @@ const copy = {
     noAudio: "No audio available", available: "Available in the library", ordered: "Your order has been sent",
     loginSuccess: "Welcome back!", registerSuccess: "Your account is ready", loggedOut: "You are signed out",
     invalidPhone: "Enter a phone number in the +998 90 123 45 67 format.", passwordMismatch: "Passwords do not match.",
-    passwordMin: "Password must be at least 6 characters.", downloadUnavailable: "The app file isn't available yet.",
+    passwordMin: "Password must be at least 6 characters.",     downloadUnavailable: "This browser doesn't offer PWA installation right now.",
     downloadSize: "App · {version} · {size}", loginRequired: "Sign in before placing an order.",
     statusNew: "New", statusTaken: "Checked out", statusReturned: "Returned", dueToday: "Due today",
     daysLeft: "{days} days left", overdue: "{days} days overdue", returnDate: "Return by", orderDate: "Ordered",
@@ -105,7 +105,7 @@ const copy = {
     noAudio: "Аудио недоступно", available: "Есть в библиотеке", ordered: "Ваш заказ отправлен",
     loginSuccess: "С возвращением!", registerSuccess: "Аккаунт создан", loggedOut: "Вы вышли из аккаунта",
     invalidPhone: "Введите номер в формате +998 90 123 45 67.", passwordMismatch: "Пароли не совпадают.",
-    passwordMin: "Пароль должен содержать не менее 6 символов.", downloadUnavailable: "Файл приложения пока недоступен.",
+    passwordMin: "Пароль должен содержать не менее 6 символов.",     downloadUnavailable: "Этот браузер сейчас не предлагает установку PWA.",
     downloadSize: "Приложение · {version} · {size}", loginRequired: "Войдите, чтобы оформить заказ.",
     statusNew: "Новый", statusTaken: "На руках", statusReturned: "Возвращена", dueToday: "Вернуть сегодня",
     daysLeft: "Осталось {days} дн.", overdue: "Просрочено на {days} дн.", returnDate: "Вернуть до", orderDate: "Заказан",
@@ -496,7 +496,7 @@ async function loadDownloadInfo() {
   if (installed) $$("[data-download]").forEach((button) => button.classList.add("hide"));
 }
 function formatBytes(bytes) {
-  if (!bytes) return "APK";
+  if (!bytes) return "PWA";
   return bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 async function uploadMedia(file, type) {
@@ -518,10 +518,6 @@ async function discardUploadedMedia(urls) {
 function isAndroid() { return /Android/i.test(navigator.userAgent) || Boolean(window.Capacitor?.getPlatform?.() === "android"); }
 function isAppleMobile() { return /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); }
 async function downloadApp() {
-  if (isAndroid() && state.downloadInfo?.available) {
-    window.location.assign(apiUrl("/downloads/school-library.apk"));
-    return;
-  }
   if (state.installPrompt) {
     state.installPrompt.prompt();
     await state.installPrompt.userChoice;
@@ -529,8 +525,7 @@ async function downloadApp() {
     return;
   }
   if (isAppleMobile()) { showModal("#iosInstallModal"); return; }
-  if (state.downloadInfo?.available) window.location.assign(apiUrl("/downloads/school-library.apk"));
-  else toast(t("downloadUnavailable"));
+  toast(t("downloadUnavailable"));
 }
 async function setUser(user, successText) {
   state.me = user;

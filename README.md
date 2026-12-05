@@ -154,81 +154,12 @@ platform-provided HTTPS enabled and retain the volume when redeploying.
 SQLite and uploads must both use persistent storage. Do not use an ephemeral
 container filesystem for library data.
 
-## Build the Android app
+## PWA installation
 
-### Install first
-
-- JDK 17 and a matching `JAVA_HOME`
-- Current Android Studio
-- Android SDK Platform 37, Android SDK Build-Tools, and Platform-Tools
-- Node.js 20 or newer
-
-The Capacitor Android project is in `android/` with app ID
-`com.school.library` and app name `School Library`. Before syncing, edit
-`public/config.js` and set the deployed HTTPS API URL:
-
-```js
-window.SCHOOL_LIBRARY_API_BASE_URL = "https://your-library.example.com";
-```
-
-Allow the Android WebView origin (`https://localhost`) in the server's
-`CORS_ORIGINS`; the app sends credentials. Keep the API on HTTPS so its
-cross-origin HttpOnly cookie can be marked Secure.
-
-From the project root in PowerShell, sync and build a debug APK:
-
-```powershell
-npm install
-npm run build
-npx cap sync android
-Set-Location android
-.\gradlew.bat assembleDebug
-Set-Location ..
-Copy-Item android\app\build\outputs\apk\debug\app-debug.apk `
-  public\downloads\school-library.apk -Force
-```
-
-The copied APK is served as
-`/downloads/school-library.apk` with the Android package MIME type. Redeploy
-the server after copying it so the public download button can find it.
-
-### Signed release APK or AAB
-
-Generate and safely store a release keystore (do not commit it):
-
-```powershell
-keytool -genkeypair -v `
-  -keystore school-library-release.jks `
-  -alias school-library `
-  -keyalg RSA -keysize 2048 -validity 10000
-```
-
-Create `android/keystore.properties` locally with these values (use the actual
-passwords you set; the file and keystore are ignored by Git):
-
-```properties
-storeFile=../school-library-release.jks
-storePassword=YOUR_KEYSTORE_PASSWORD
-keyAlias=school-library
-keyPassword=YOUR_KEY_PASSWORD
-```
-
-Then build:
-
-```powershell
-npx cap sync android
-Set-Location android
-.\gradlew.bat assembleRelease
-# Or make a Play Store bundle:
-.\gradlew.bat bundleRelease
-Set-Location ..
-```
-
-The release APK is in
-`android\app\build\outputs\apk\release\app-release.apk`; the AAB is in
-`android\app\build\outputs\bundle\release\app-release.aab`. Keep a secure
-backup of the keystore and its passwords: a lost signing key prevents
-publishing updates under the same app identity.
+The app does not require an APK. Mobile users can install it from a supported
+browser using the PWA install button and the browser's PWA prompt. The
+Capacitor Android project may remain for optional future native builds, but no
+APK is published or downloaded by this app.
 
 ### Android WebView behavior
 

@@ -22,7 +22,6 @@ const USE_BLOB_STORAGE = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
 const UPLOAD_DIR = process.env.UPLOAD_DIR || (IS_VERCEL ? "/tmp/uploads" : path.join(__dirname, "uploads"));
 const PDF_DIR = process.env.PDF_DIR || (IS_VERCEL ? "/tmp/private/pdfs" : path.join(__dirname, "private", "pdfs"));
 const PDF_PAGE_DIR = process.env.PDF_PAGE_DIR || (IS_VERCEL ? "/tmp/private/pdf-pages" : path.join(__dirname, "private", "pdf-pages"));
-const APK_FILE = path.join(__dirname, "public", "downloads", "school-library.apk");
 const SCRYPT = promisify(crypto.scrypt);
 const SHORT_SESSION_TTL = 8 * 60 * 60 * 1000;
 const LONG_SESSION_TTL = 30 * 24 * 60 * 60 * 1000;
@@ -365,12 +364,9 @@ app.use(attachSession);
 if (!IS_VERCEL) app.use("/uploads", express.static(UPLOAD_DIR, { fallthrough: false, maxAge: "1d" }));
 
 app.get("/api/app/availability", asyncRoute(async (req, res) => {
-  let size = 0;
-  try { size = fs.statSync(path.join(__dirname, "public", "downloads", "school-library.apk")).size; }
-  catch (error) { if (error.code !== "ENOENT") throw error; }
   res.json({
-    available: size > 0,
-    size,
+    available: false,
+    size: 0,
     version: APP_VERSION,
     mediaStorage: IS_VERCEL && USE_BLOB_STORAGE ? "vercel-blob" : "local",
     databaseConfigured: store.configured !== false,
@@ -411,12 +407,6 @@ app.post("/api/blob-delete", requireAdmin, asyncRoute(async (req, res) => {
   await removeFile(req.body.url);
   res.json({ ok: true });
 }));
-app.get("/downloads/school-library.apk", (req, res, next) => {
-  const apkFile = path.join(__dirname, "public", "downloads", "school-library.apk");
-  if (!fs.existsSync(apkFile)) return res.status(404).json({ error: "The Android app is not available yet" });
-  res.type("application/vnd.android.package-archive");
-  res.download(apkFile, "school-library.apk", (error) => { if (error && !res.headersSent) next(error); });
-});
 app.get("/read/:bookId", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "read.html"));
 });
@@ -839,6 +829,8 @@ app.get("/api/read/:bookId/token", requireStudent, asyncRoute(async (req, res) =
     token: createReaderToken(req.user.id, book.id),
     totalPages: book.pageCount,
     title: book.title,
+    readerName: req.user.name,
+    readerPhoneLastTwo: String(req.user.phone || "").slice(-2),
     lastPage: borrow.lastPage,
     progress: borrow.progress,
     endAt: borrow.endAt,

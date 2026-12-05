@@ -1,4 +1,4 @@
-const CACHE_NAME = "school-library-shell-v4";
+const CACHE_NAME = "school-library-shell-v5";
 const APP_SHELL = [
   "/",
   "/index.html",

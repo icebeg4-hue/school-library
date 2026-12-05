@@ -52,6 +52,7 @@ function updateProgress() {
   state.progress = progress;
   $("#readerPageCount").textContent = `${state.currentPage} / ${state.totalPages}`;
   $("#readerProgressBar").style.width = `${progress}%`;
+  $("#readerDockPage").textContent = `${state.currentPage} / ${state.totalPages}`;
   window.clearTimeout(progressTimer);
   progressTimer = window.setTimeout(() => {
     api(`/api/read/${encodeURIComponent(bookId)}/progress`, {
@@ -98,6 +99,7 @@ async function init() {
     state.progress = result.progress || 0;
     state.endAt = result.endAt;
     $("#readerTitle").textContent = result.title || "Kitob";
+    $("#readerWatermark").textContent = `${result.readerName || "O‘quvchi"} · **${result.readerPhoneLastTwo || "00"}`;
     $("#readerLoading").remove();
     renderPages();
     observePages();
@@ -114,7 +116,35 @@ $("#readerZoom").addEventListener("input", (event) => {
   state.zoom = Number(event.target.value);
   document.documentElement.style.setProperty("--reader-zoom", String(state.zoom));
 });
-document.addEventListener("contextmenu", (event) => event.preventEvent ? event.preventEvent() : event.preventDefault());
+$("#readerBrightness").addEventListener("input", (event) => {
+  const value = Number(event.target.value);
+  $("#readerBrightnessOverlay").style.opacity = String((100 - value) / 100 * .58);
+});
+$("#readerPrevious").addEventListener("click", () => jumpToPage(Math.max(1, state.currentPage - 1)));
+$("#readerNext").addEventListener("click", () => jumpToPage(Math.min(state.totalPages, state.currentPage + 1)));
+$("#readerZoomOut").addEventListener("click", () => {
+  state.zoom = Math.max(70, state.zoom - 10);
+  $("#readerZoom").value = String(state.zoom);
+  document.documentElement.style.setProperty("--reader-zoom", String(state.zoom));
+});
+$("#readerModeVertical").addEventListener("click", () => {
+  const nextMode = state.mode === "vertical" ? "horizontal" : "vertical";
+  state.mode = nextMode;
+  $("#readerMode").value = nextMode;
+  renderPages();
+  observePages();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "ArrowRight" || event.key === "PageDown") {
+    event.preventDefault();
+    jumpToPage(Math.min(state.totalPages, state.currentPage + 1));
+  }
+  if (event.key === "ArrowLeft" || event.key === "PageUp") {
+    event.preventDefault();
+    jumpToPage(Math.max(1, state.currentPage - 1));
+  }
+});
+document.addEventListener("contextmenu", (event) => event.preventDefault());
 document.addEventListener("keydown", (event) => {
   if ((event.ctrlKey || event.metaKey) && ["p", "s", "c"].includes(event.key.toLowerCase())) event.preventDefault();
 });
