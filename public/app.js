@@ -124,7 +124,7 @@ const state = {
   activeCategory: "all", audioOnly: false, language: localStorage.getItem("library-language") || "uz",
   installPrompt: null, downloadInfo: null, mediaStorage: "local", loadingBooks: true, adminTimer: null,
   bookOffset: 0, bookTotal: 0, pageSize: 16, categories: [], currentEditId: null, stats: null,
-  quizBookId: null,
+  quizBookId: null, marathonTimer: null,
 };
 const API_BASE_URL = String(window.SCHOOL_LIBRARY_API_BASE_URL || "").replace(/\/+$/, "");
 const apiUrl = (url) => `${API_BASE_URL}${url}`;
@@ -187,6 +187,7 @@ function showView(name) {
   $$("[data-view]").forEach((button) => button.classList.toggle("active", button.dataset.view === name));
   if (name === "orders" && state.me?.role === "student") loadMyOrders();
   if (name === "books" || name === "audio") loadBooks(true);
+  if (name === "marathon") loadPublicMarathon();
 }
 function setAuthTab(tab) {
   const tabs = $(".auth-tabs");
@@ -205,9 +206,11 @@ function setAdminTab(tab) {
   $("#adminOrdersPane").classList.toggle("hide", tab !== "orders");
   $("#adminCatalogPane").classList.toggle("hide", tab !== "catalog");
   $("#adminQuizPane").classList.toggle("hide", tab !== "quiz");
+  $("#adminMarathonPane").classList.toggle("hide", tab !== "marathon");
   $("#adminStudentsPane").classList.toggle("hide", tab !== "students");
   if (tab === "students") loadAdminStudents();
   if (tab === "quiz") loadQuizEditor();
+  if (tab === "marathon") loadMarathonAdmin();
 }
 function categoryName(book) { return (book.category || "").trim() || (state.language === "en" ? "General" : state.language === "ru" ? "Разное" : "Boshqa"); }
 function renderCategories() {
@@ -972,6 +975,129 @@ function confettiToast(message) {
     window.setTimeout(() => piece.remove(), 1800);
   }
 }
+async function loadPublicMarathon() {
+  const host = $("#marathonContent");
+  try {
+    const marathon = await api("/api/marathon");
+    if (!marathon) {
+      host.innerHTML = '<div class="empty-state"><span class="empty-illustration">🏁</span><h3>Marathon tayyorlanmoqda</h3><p>Kutubxonachi saralashni boshlashini kuting.</p></div>';
+      return;
+    }
+    let progress = null;
+    if (state.me?.role === "student") {
+      try { progress = await api("/api/marathon/progress"); } catch {}
+    }
+    const countdown = marathon.endAt ? formatCountdown(marathon.endAt) : "";
+    const statusLabel = marathon.status === "running" ? "Davom etmoqda" : marathon.status === "stopped" ? "To‘xtatilgan" : "Coming soon";
+    host.replaceChildren();
+    const hero = make("div", null, "marathon-hero");
+    hero.append(make("p", statusLabel, "eyebrow"), make("h2", marathon.title), make("p", marathon.description || "5 kitoblik o‘qish saralashi"));
+    if (marathon.status === "running") {
+      const timer = make("div", countdown, "marathon-countdown");
+      timer.id = "marathonCountdown";
+      hero.append(timer);
+    }
+    const prize = make("p", `🏆 ${marathon.prizeText || "School gift + special badge"}`, "marathon-prize");
+    hero.append(prize);
+    host.append(hero);
+    const books = make("div", null, "marathon-books");
+    marathon.books.forEach((book, index) => {
+      const card = make("article", null, "marathon-book-step");
+      card.append(make("span", String(index + 1).padStart(2, "0"), "marathon-step-number"));
+      card.append(make("h3", book.title), make("p", book.author || ""));
+      if (progress?.participant) card.classList.toggle("completed", index < progress.completed);
+      books.append(card);
+    });
+    host.append(books);
+    if (marathon.status === "running") {
+      const percent = progress ? Math.round((progress.completed / progress.total) * 100) : 0;
+      const progressCard = make("div", null, "marathon-progress-card");
+      progressCard.append(make("div", `${progress?.completed || 0}/${progress?.total || 5}`, "marathon-progress-count"));
+      const bar = make("div", null, "marathon-progress-bar");
+      bar.append(make("span"));
+      bar.firstElementChild.style.width = `${percent}%`;
+      progressCard.append(bar);
+      if (state.me?.role === "student") {
+        const join = make("button", progress?.participant ? "Marathonda ishtirokchimisiz" : "Marathonga qo‘shilish", "button button-dark button-wide");
+        join.disabled = Boolean(progress?.participant);
+        join.onclick = async () => {
+          try {
+            await api("/api/marathon/join", { method: "POST" });
+            await loadPublicMarathon();
+          } catch (error) { toast(error.message, true); }
+        };
+        progressCard.append(join);
+      } else {
+        progressCard.append(make("p", "Marathonga qo‘shilish uchun hisobingizga kiring."));
+      }
+      host.append(progressCard);
+      clearInterval(state.marathonTimer);
+      state.marathonTimer = setInterval(() => {
+        const timer = $("#marathonCountdown");
+        if (timer) timer.textContent = formatCountdown(marathon.endAt);
+      }, 1000);
+    }
+  } catch (error) {
+    host.innerHTML = `<div class="empty-state"><p>${error.message}</p></div>`;
+  }
+}
+function formatCountdown(endAt) {
+  const remaining = Math.max(0, Number(endAt) - Date.now());
+  const days = Math.floor(remaining / 864e5);
+  const hours = Math.floor((remaining % 864e5) / 36e5);
+  const minutes = Math.floor((remaining % 36e5) / 60000);
+  return `${days} kun · ${hours} soat · ${minutes} daqiqa`;
+}
+async function loadMarathonAdmin() {
+  if (state.me?.role !== "admin") return;
+  const form = $("#marathonAdminForm");
+  const picker = $("#marathonBookPicker");
+  const marathon = await api("/api/marathon").catch(() => null);
+  if (marathon) {
+    form.elements.title.value = marathon.title;
+    form.elements.description.value = marathon.description || "";
+    form.elements.prizeText.value = marathon.prizeText || "";
+    form.elements.durationDays.value = String(marathon.durationDays || 10);
+  }
+  picker.replaceChildren();
+  const marathonBooks = state.books.filter((book) => book.marathon);
+  for (let index = 0; index < 5; index += 1) {
+    const label = make("label", null, "field");
+    label.append(make("span", `${index + 1}-kitob`));
+    const select = document.createElement("select");
+    select.name = `marathonBook${index}`;
+    select.required = true;
+    marathonBooks.forEach((book) => {
+      const option = document.createElement("option");
+      option.value = book.id;
+      option.textContent = book.title;
+      if (marathon?.books[index]?.id === book.id) option.selected = true;
+      select.append(option);
+    });
+    label.append(select);
+    picker.append(label);
+  }
+}
+async function saveMarathonAdmin(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const errorNode = $(".form-error", form);
+  errorNode.textContent = "";
+  try {
+    const bookIds = [0, 1, 2, 3, 4].map((index) => form.elements[`marathonBook${index}`].value);
+    await api("/api/admin/marathon", {
+      method: "PUT",
+      json: {
+        title: form.elements.title.value,
+        description: form.elements.description.value,
+        prizeText: form.elements.prizeText.value,
+        durationDays: Number(form.elements.durationDays.value),
+        bookIds,
+      },
+    });
+    toast("Marathon saqlandi");
+  } catch (error) { errorNode.textContent = error.message; }
+}
 async function handleStudentLogin(event) {
   event.preventDefault();
   const form = event.currentTarget;
@@ -1143,6 +1269,22 @@ function installBindings() {
   $("#quizAdminForm").addEventListener("submit", saveQuiz);
   $("#quizBookSelect").addEventListener("change", (event) => loadQuizForBook(event.target.value));
   $("#studentQuizForm").addEventListener("submit", submitQuiz);
+  $("#marathonAdminForm").addEventListener("submit", saveMarathonAdmin);
+  $("#startMarathon").addEventListener("click", async () => {
+    if (!window.confirm("Marathonni boshlaysizmi?")) return;
+    try { await api("/api/admin/marathon/start", { method: "POST" }); toast("Marathon boshlandi"); await loadMarathonAdmin(); }
+    catch (error) { toast(error.message, true); }
+  });
+  $("#stopMarathon").addEventListener("click", async () => {
+    if (!window.confirm("Marathonni to‘xtatasizmi?")) return;
+    try { await api("/api/admin/marathon/stop", { method: "POST" }); toast("Marathon to‘xtatildi"); }
+    catch (error) { toast(error.message, true); }
+  });
+  $("#resetMarathon").addEventListener("click", async () => {
+    if (!window.confirm("Marathonni reset qilasizmi? Barcha ishtirokchilar o‘chiriladi.")) return;
+    try { await api("/api/admin/marathon/reset", { method: "POST" }); toast("Marathon reset qilindi"); await loadMarathonAdmin(); }
+    catch (error) { toast(error.message, true); }
+  });
   $("#orderSearch").addEventListener("input", renderAdmin);
   $("#exportOrders").addEventListener("click", exportCsv);
   $("#loadMoreBooks").addEventListener("click", () => loadBooks(false));

@@ -642,6 +642,58 @@ app.post("/api/books/:id/quiz/submit", requireStudent, limiter(12, 10 * 60 * 100
   res.json({ score, passed, correctCount, totalQuestions: questions.length, passMark: config.passMark, attemptsLeft: Math.max(0, config.maxAttempts - attemptCount - 1) });
 }));
 
+app.get("/api/marathon", asyncRoute(async (req, res) => {
+  const marathon = await store.getMarathon();
+  res.json(marathon || null);
+}));
+app.post("/api/marathon/join", requireStudent, asyncRoute(async (req, res) => {
+  const marathon = await store.getMarathon();
+  if (!marathon) return res.status(404).json({ error: "Marathon not found" });
+  if (marathon.status !== "running") return res.status(409).json({ error: "Marathon has not started" });
+  await store.joinMarathon(marathon.id, req.user.id, Date.now());
+  res.json(await store.marathonProgress(marathon.id, req.user.id));
+}));
+app.get("/api/marathon/progress", requireStudent, asyncRoute(async (req, res) => {
+  const marathon = await store.getMarathon();
+  if (!marathon) return res.status(404).json({ error: "Marathon not found" });
+  res.json(await store.marathonProgress(marathon.id, req.user.id));
+}));
+app.put("/api/admin/marathon", requireAdmin, asyncRoute(async (req, res) => {
+  const title = cleanText(req.body?.title, 120);
+  const description = cleanText(req.body?.description, 1000);
+  const prizeText = cleanText(req.body?.prizeText, 300);
+  const durationDays = Number(req.body?.durationDays);
+  const bookIds = Array.isArray(req.body?.bookIds) ? [...new Set(req.body.bookIds.map((id) => cleanText(id, 80)).filter(Boolean))] : [];
+  if (!title || !Number.isInteger(durationDays) || durationDays < 1 || durationDays > 90 || bookIds.length !== 5) {
+    return res.status(400).json({ error: "A marathon needs a title, duration and exactly 5 different books" });
+  }
+  for (const bookId of bookIds) {
+    const book = await store.getBook(bookId);
+    if (!book?.marathon) return res.status(400).json({ error: "All marathon books must be marked as marathon books" });
+  }
+  const existing = await store.getMarathon();
+  await store.saveMarathon({
+    id: existing?.id || uid(), title, description, prizeText,
+    durationDays: durationDays || 10, bookIds,
+  });
+  res.json(await store.getMarathon(existing?.id || undefined));
+}));
+app.post("/api/admin/marathon/start", requireAdmin, asyncRoute(async (req, res) => {
+  const marathon = await store.getMarathon();
+  if (!marathon) return res.status(404).json({ error: "Marathon not found" });
+  res.json(await store.startMarathon(marathon.id, Date.now()));
+}));
+app.post("/api/admin/marathon/stop", requireAdmin, asyncRoute(async (req, res) => {
+  const marathon = await store.getMarathon();
+  if (!marathon) return res.status(404).json({ error: "Marathon not found" });
+  res.json(await store.stopMarathon(marathon.id));
+}));
+app.post("/api/admin/marathon/reset", requireAdmin, asyncRoute(async (req, res) => {
+  const marathon = await store.getMarathon();
+  if (!marathon) return res.status(404).json({ error: "Marathon not found" });
+  res.json(await store.resetMarathon(marathon.id));
+}));
+
 const bookUpload = upload.fields([{ name: "cover", maxCount: 1 }, { name: "audio", maxCount: 1 }, { name: "pdf", maxCount: 1 }]);
 app.post("/api/books", requireAdmin, bookUpload, asyncRoute(async (req, res) => {
   const title = cleanText(req.body?.title, 120);

@@ -154,6 +154,38 @@ require("node:test").test("migrates the JSON library and secures student/admin o
   });
   assert.equal(reservationReturned.response.status, 200);
   assert.equal(reservationReturned.data.status, "returned");
+
+  const marathonDb = new Database(path.join(dataDir, "library.sqlite"));
+  marathonDb.prepare("UPDATE books SET marathon=1 WHERE id=?").run(legacyBookId);
+  const insertMarathonBook = marathonDb.prepare(`
+    INSERT OR IGNORE INTO books (id, title, author, category, copies, available, cover_url, audio_url, description, marathon, reading_days, added)
+    VALUES (?, ?, 'Test', 'Stories', 2, 2, NULL, NULL, '', 1, 30, ?)
+  `);
+  const marathonBookIds = [legacyBookId];
+  for (let index = 2; index <= 5; index += 1) {
+    const id = `marathon-book-${index}`;
+    insertMarathonBook.run(id, `Marathon Book ${index}`, Date.now());
+    marathonBookIds.push(id);
+  }
+  marathonDb.close();
+  const savedMarathon = await request("/api/admin/marathon", {
+    method: "PUT",
+    cookie: adminCookie,
+    json: {
+      title: "10 kunlik kitob o‘qish",
+      description: "Five book marathon",
+      prizeText: "Gift from school",
+      durationDays: 10,
+      bookIds: marathonBookIds,
+    },
+  });
+  assert.equal(savedMarathon.response.status, 200);
+  const startedMarathon = await request("/api/admin/marathon/start", { method: "POST", cookie: adminCookie });
+  assert.equal(startedMarathon.response.status, 200);
+  assert.equal(startedMarathon.data.status, "running");
+  const joinedMarathon = await request("/api/marathon/join", { method: "POST", cookie: studentCookie });
+  assert.equal(joinedMarathon.response.status, 200);
+  assert.equal(joinedMarathon.data.participant, true);
   assert.equal((await request("/api/blob-upload-token", {
     method: "POST", cookie: studentCookie, json: { type: "cover" },
   })).response.status, 401);
@@ -242,7 +274,7 @@ require("node:test").test("migrates the JSON library and secures student/admin o
   assert.equal(returned.data.order.status, "returned");
   assert.equal((await request("/api/books")).data.find((book) => book.id === created.data.id).available, 1);
   assert.equal((await request("/api/admin/students", { cookie: adminCookie })).data.length, 2);
-  assert.equal((await request("/api/admin/stats", { cookie: adminCookie })).data.totalBooks, 2);
+  assert.equal((await request("/api/admin/stats", { cookie: adminCookie })).data.totalBooks, 6);
 
   const database = new Database(path.join(dataDir, "library.sqlite"), { readonly: true });
   const passwordHash = database.prepare("SELECT password_hash FROM users WHERE phone = ?").get("+998901110001").password_hash;

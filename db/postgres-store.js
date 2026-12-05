@@ -105,6 +105,30 @@ const schema = `
     joined_at BIGINT NOT NULL,
     UNIQUE(user_id, book_id)
   );
+  CREATE TABLE IF NOT EXISTS marathons (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    prize_text TEXT NOT NULL DEFAULT '',
+    duration_days INTEGER NOT NULL DEFAULT 10,
+    status TEXT NOT NULL DEFAULT 'coming' CHECK (status IN ('coming', 'running', 'stopped')),
+    start_at BIGINT,
+    end_at BIGINT
+  );
+  CREATE TABLE IF NOT EXISTS marathon_books (
+    marathon_id TEXT NOT NULL REFERENCES marathons(id) ON DELETE CASCADE,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 5),
+    PRIMARY KEY(marathon_id, book_id),
+    UNIQUE(marathon_id, position)
+  );
+  CREATE TABLE IF NOT EXISTS marathon_participants (
+    marathon_id TEXT NOT NULL REFERENCES marathons(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    joined_at BIGINT NOT NULL,
+    prize_given BOOLEAN NOT NULL DEFAULT FALSE,
+    PRIMARY KEY(marathon_id, user_id)
+  );
   CREATE TABLE IF NOT EXISTS orders (
     id TEXT PRIMARY KEY,
     user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
@@ -422,6 +446,71 @@ const store = {
   },
   markFinished: async (userId, bookId, finishedAt) => {
     await query("INSERT INTO finished_books (user_id, book_id, finished_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [userId, bookId, finishedAt]);
+  },
+  saveMarathon: (marathon) => transaction(async (client) => {
+    await client.query(`
+      INSERT INTO marathons (id, title, description, prize_text, duration_days, status)
+      VALUES ($1, $2, $3, $4, $5, 'coming')
+      ON CONFLICT(id) DO UPDATE SET title=EXCLUDED.title, description=EXCLUDED.description,
+        prize_text=EXCLUDED.prize_text, duration_days=EXCLUDED.duration_days,
+        status='coming', start_at=NULL, end_at=NULL
+    `, [marathon.id, marathon.title, marathon.description, marathon.prizeText, marathon.durationDays]);
+    await client.query("DELETE FROM marathon_books WHERE marathon_id=$1", [marathon.id]);
+    for (let index = 0; index < marathon.bookIds.length; index += 1) {
+      await client.query("INSERT INTO marathon_books (marathon_id, book_id, position) VALUES ($1, $2, $3)", [marathon.id, marathon.bookIds[index], index + 1]);
+    }
+  }),
+  getMarathon: async (id) => {
+    const result = id
+      ? await query("SELECT * FROM marathons WHERE id=$1", [id])
+      : await query("SELECT * FROM marathons ORDER BY start_at DESC NULLS LAST, id DESC LIMIT 1");
+    const row = result.rows[0];
+    if (!row) return null;
+    const books = await query(`
+      SELECT books.* FROM marathon_books JOIN books ON books.id=marathon_books.book_id
+      WHERE marathon_id=$1 ORDER BY position
+    `, [row.id]);
+    return {
+      id: row.id, title: row.title, description: row.description, prizeText: row.prize_text,
+      durationDays: row.duration_days, status: row.status,
+      startAt: row.start_at === null ? null : Number(row.start_at),
+      endAt: row.end_at === null ? null : Number(row.end_at),
+      books: books.rows.map(toBook),
+    };
+  },
+  startMarathon: async (id, now) => {
+    const selected = await query("SELECT duration_days FROM marathons WHERE id=$1", [id]);
+    if (!selected.rows[0]) return null;
+    const duration = Number(selected.rows[0].duration_days);
+    await query("UPDATE marathons SET status='running', start_at=$1, end_at=$2 WHERE id=$3", [now, now + duration * 864e5, id]);
+    return store.getMarathon(id);
+  },
+  stopMarathon: async (id) => { await query("UPDATE marathons SET status='stopped' WHERE id=$1", [id]); return store.getMarathon(id); },
+  resetMarathon: async (id) => {
+    await transaction(async (client) => {
+      await client.query("DELETE FROM marathon_participants WHERE marathon_id=$1", [id]);
+      await client.query("UPDATE marathons SET status='coming', start_at=NULL, end_at=NULL WHERE id=$1", [id]);
+    });
+    return store.getMarathon(id);
+  },
+  joinMarathon: async (marathonId, userId, now) => {
+    await query("INSERT INTO marathon_participants (marathon_id, user_id, joined_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [marathonId, userId, now]);
+  },
+  marathonParticipant: async (marathonId, userId) => {
+    const result = await query("SELECT * FROM marathon_participants WHERE marathon_id=$1 AND user_id=$2", [marathonId, userId]);
+    const row = result.rows[0];
+    return row ? { prizeGiven: Boolean(row.prize_given) } : null;
+  },
+  marathonProgress: async (marathonId, userId) => {
+    const marathon = await store.getMarathon(marathonId);
+    if (!marathon) return null;
+    const participant = await store.marathonParticipant(marathonId, userId);
+    const result = participant ? await query(`
+      SELECT COUNT(*)::int AS count FROM finished_books
+      WHERE user_id=$1 AND book_id IN (SELECT book_id FROM marathon_books WHERE marathon_id=$2)
+        AND finished_at>= $3 AND finished_at<= $4
+    `, [userId, marathonId, marathon.startAt || 0, marathon.endAt || Number.MAX_SAFE_INTEGER]) : { rows: [{ count: 0 }] };
+    return { participant: Boolean(participant), completed: Number(result.rows[0].count), total: 5, prizeGiven: participant?.prizeGiven ? true : false };
   },
   createReservation: (reservation, holdDays) => transaction(async (client) => {
     const updated = await client.query("UPDATE books SET available=available-1 WHERE id=$1 AND available>0 RETURNING id", [reservation.bookId]);

@@ -55,6 +55,14 @@ if (postgresUrl) {
     reservationsForUser: reject,
     updateReservationStatus: reject,
     expireReservations: reject,
+    saveMarathon: reject,
+    getMarathon: reject,
+    startMarathon: reject,
+    stopMarathon: reject,
+    resetMarathon: reject,
+    joinMarathon: reject,
+    marathonParticipant: reject,
+    marathonProgress: reject,
     close: () => {},
   };
 } else {
@@ -167,6 +175,30 @@ db.exec(`
     book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
     joined_at INTEGER NOT NULL,
     UNIQUE(user_id, book_id)
+  );
+  CREATE TABLE IF NOT EXISTS marathons (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    prize_text TEXT NOT NULL DEFAULT '',
+    duration_days INTEGER NOT NULL DEFAULT 10,
+    status TEXT NOT NULL DEFAULT 'coming' CHECK (status IN ('coming', 'running', 'stopped')),
+    start_at INTEGER,
+    end_at INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS marathon_books (
+    marathon_id TEXT NOT NULL REFERENCES marathons(id) ON DELETE CASCADE,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 5),
+    PRIMARY KEY(marathon_id, book_id),
+    UNIQUE(marathon_id, position)
+  );
+  CREATE TABLE IF NOT EXISTS marathon_participants (
+    marathon_id TEXT NOT NULL REFERENCES marathons(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    joined_at INTEGER NOT NULL,
+    prize_given INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(marathon_id, user_id)
   );
   CREATE TABLE IF NOT EXISTS orders (
     id TEXT PRIMARY KEY,
@@ -456,6 +488,55 @@ const store = {
     expired.forEach((reservation) => { update.run(reservation.id); if (reservation.book_id) restore.run(reservation.book_id); });
     return expired.length;
   })(),
+  saveMarathon: (marathon) => db.transaction(() => {
+    db.prepare(`
+      INSERT INTO marathons (id, title, description, prize_text, duration_days, status)
+      VALUES (?, ?, ?, ?, ?, 'coming')
+      ON CONFLICT(id) DO UPDATE SET title=excluded.title, description=excluded.description,
+        prize_text=excluded.prize_text, duration_days=excluded.duration_days,
+        status='coming', start_at=NULL, end_at=NULL
+    `).run(marathon.id, marathon.title, marathon.description, marathon.prizeText, marathon.durationDays);
+    db.prepare("DELETE FROM marathon_books WHERE marathon_id=?").run(marathon.id);
+    marathon.bookIds.forEach((bookId, index) => db.prepare(`
+      INSERT INTO marathon_books (marathon_id, book_id, position) VALUES (?, ?, ?)
+    `).run(marathon.id, bookId, index + 1));
+  })(),
+  getMarathon: (id) => {
+    const row = id ? db.prepare("SELECT * FROM marathons WHERE id=?").get(id) : db.prepare("SELECT * FROM marathons ORDER BY rowid DESC LIMIT 1").get();
+    if (!row) return null;
+    const books = db.prepare(`
+      SELECT books.* FROM marathon_books JOIN books ON books.id=marathon_books.book_id
+      WHERE marathon_id=? ORDER BY position
+    `).all(row.id).map(toBook);
+    return { id: row.id, title: row.title, description: row.description, prizeText: row.prize_text, durationDays: row.duration_days, status: row.status, startAt: row.start_at, endAt: row.end_at, books };
+  },
+  startMarathon: (id, now) => {
+    const marathon = db.prepare("SELECT duration_days FROM marathons WHERE id=?").get(id);
+    if (!marathon) return null;
+    db.prepare("UPDATE marathons SET status='running', start_at=?, end_at=? WHERE id=?").run(now, now + marathon.duration_days * 864e5, id);
+    return store.getMarathon(id);
+  },
+  stopMarathon: (id) => { db.prepare("UPDATE marathons SET status='stopped' WHERE id=?").run(id); return store.getMarathon(id); },
+  resetMarathon: (id) => db.transaction(() => {
+    db.prepare("DELETE FROM marathon_participants WHERE marathon_id=?").run(id);
+    db.prepare("UPDATE marathons SET status='coming', start_at=NULL, end_at=NULL WHERE id=?").run(id);
+    return store.getMarathon(id);
+  })(),
+  joinMarathon: (marathonId, userId, now) => db.prepare(`
+    INSERT OR IGNORE INTO marathon_participants (marathon_id, user_id, joined_at) VALUES (?, ?, ?)
+  `).run(marathonId, userId, now),
+  marathonParticipant: (marathonId, userId) => db.prepare("SELECT * FROM marathon_participants WHERE marathon_id=? AND user_id=?").get(marathonId, userId),
+  marathonProgress: (marathonId, userId) => {
+    const marathon = store.getMarathon(marathonId);
+    if (!marathon) return null;
+    const participant = store.marathonParticipant(marathonId, userId);
+    const completed = participant ? db.prepare(`
+      SELECT COUNT(*) AS count FROM finished_books
+      WHERE user_id=? AND book_id IN (SELECT book_id FROM marathon_books WHERE marathon_id=?)
+        AND finished_at>=? AND finished_at<=?
+    `).get(userId, marathonId, marathon.startAt || 0, marathon.endAt || Number.MAX_SAFE_INTEGER).count : 0;
+    return { participant: Boolean(participant), completed: Number(completed), total: 5, prizeGiven: participant?.prize_given ? true : false };
+  },
   saveQuiz: (bookId, config, questions) => db.transaction(() => {
     db.prepare(`
       INSERT INTO quizzes (book_id, pass_mark, time_limit, max_attempts)

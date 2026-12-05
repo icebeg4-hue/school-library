@@ -88,7 +88,7 @@
 
     <section class="view" id="marathonView" aria-labelledby="marathonTitle">
       <div class="section-heading page-heading"><div><p class="eyebrow" data-i18n="marathonEyebrow">O‘QISH SARLASHUVI</p><h1 id="marathonTitle" data-i18n="navMarathon">Marathon</h1><p class="section-lead" data-i18n="marathonSoon">Marathon tez orada boshlanadi.</p></div></div>
-      <div class="empty-state"><span class="empty-illustration" aria-hidden="true">🏁</span><h3 data-i18n="marathonComingTitle">Marathon tayyorlanmoqda</h3><p data-i18n="marathonComingText">Kutubxonachi 5 kitoblik saralashni boshlaganda shu yerda ko‘rinadi.</p></div>
+      <div id="marathonContent" class="marathon-content"></div>
     </section>
 
     <section class="view" id="rankingView" aria-labelledby="rankingTitle">
@@ -154,7 +154,7 @@
       <div class="section-heading page-heading admin-page-heading"><div><p class="eyebrow">KUTUBXONACHI HUDUDI</p><h1 id="adminTitle">Admin paneli</h1></div><div class="admin-heading-actions"><button type="button" class="button button-dark" id="adminAddBookShortcut">+ Kitob qo'shish</button><span class="admin-chip">ADMIN</span></div></div>
       <div class="stats-grid" id="adminStats" aria-live="polite"></div>
       <div class="weekly-card" id="weeklyChartCard"><div class="weekly-head"><div><p class="eyebrow">OXIRGI 7 KUN</p><h2>Buyurtmalar faolligi</h2></div><span class="chart-total" id="weekTotal">0</span></div><div class="weekly-chart" id="weeklyChart" aria-label="Kunlar bo'yicha buyurtmalar grafigi"></div></div>
-      <div class="admin-tabs"><button class="admin-tab active" data-admin-tab="orders">Buyurtmalar</button><button class="admin-tab" data-admin-tab="catalog">Kitoblar katalogi</button><button class="admin-tab" data-admin-tab="quiz">Quizlar</button><button class="admin-tab" data-admin-tab="students">O'quvchilar</button></div>
+      <div class="admin-tabs"><button class="admin-tab active" data-admin-tab="orders">Buyurtmalar</button><button class="admin-tab" data-admin-tab="catalog">Kitoblar katalogi</button><button class="admin-tab" data-admin-tab="quiz">Quizlar</button><button class="admin-tab" data-admin-tab="marathon">Marathon</button><button class="admin-tab" data-admin-tab="students">O'quvchilar</button></div>
       <div class="admin-pane" id="adminOrdersPane">
         <div class="admin-toolbar"><h2>Buyurtmalar</h2><button class="button button-outline export-button" id="exportOrders">CSV eksport</button></div>
         <label class="search-box admin-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 5 5"></path></svg><input id="orderSearch" type="search" placeholder="Ism, telefon yoki kitob bo'yicha qidirish"></label>
@@ -191,6 +191,23 @@
           <p class="form-error" aria-live="polite"></p>
           <button class="button button-dark button-wide" type="submit">30 ta savolni saqlash</button>
         </form>
+      </div>
+      <div class="admin-pane hide" id="adminMarathonPane">
+        <form id="marathonAdminForm" class="admin-add-form">
+          <h2>Marathon yaratish</h2>
+          <label class="field"><span>Marathon nomi</span><input name="title" maxlength="120" placeholder=" " required></label>
+          <label class="field"><span>Tavsif</span><textarea name="description" maxlength="1000" rows="3" placeholder=" "></textarea></label>
+          <label class="field"><span>Sovrin / mukofot</span><input name="prizeText" maxlength="300" value="Gift from the school + special badge" placeholder=" "></label>
+          <label class="field"><span>Davomiylik (kun)</span><input name="durationDays" type="number" min="1" max="90" value="10" required></label>
+          <div class="marathon-admin-books" id="marathonBookPicker"></div>
+          <p class="form-error" aria-live="polite"></p>
+          <button class="button button-dark button-wide" type="submit">Marathonni saqlash</button>
+        </form>
+        <div class="marathon-admin-actions">
+          <button type="button" class="button button-dark" id="startMarathon">🏁 START MARATHON</button>
+          <button type="button" class="button button-outline" id="stopMarathon">Stop</button>
+          <button type="button" class="button button-outline" id="resetMarathon">Reset</button>
+        </div>
       </div>
     </section>
   </main>
