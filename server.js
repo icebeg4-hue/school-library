@@ -28,6 +28,7 @@ const SHORT_SESSION_TTL = 8 * 60 * 60 * 1000;
 const LONG_SESSION_TTL = 30 * 24 * 60 * 60 * 1000;
 const COOKIE_NAME = "school_session";
 const isProduction = process.env.NODE_ENV === "production";
+const RESERVATION_HOLD_DAYS = Math.max(1, Math.min(30, Number(process.env.RESERVATION_HOLD_DAYS) || 3));
 
 if (ADMIN_PASS.length < 12 && !IS_VERCEL) {
   console.error("Set ADMIN_PASS to a strong password of at least 12 characters before starting the server.");
@@ -316,6 +317,19 @@ function publicBook(book) {
     pageCount: Number(book.pageCount || 0),
   };
 }
+function publicReservation(row) {
+  if (row?.name !== undefined && row?.pickup_expires_at !== undefined) {
+    return {
+      id: row.id, userId: row.user_id, bookId: row.book_id, title: row.title,
+      name: row.name, phone: row.phone, days: Number(row.days), at: Number(row.at),
+      pickupExpiresAt: Number(row.pickup_expires_at),
+      returnBy: row.return_by === null ? null : Number(row.return_by),
+      status: row.status, returnedAt: row.returned_at === null ? null : Number(row.returned_at),
+      pickedUpAt: row.picked_up_at === null ? null : Number(row.picked_up_at),
+    };
+  }
+  return row;
+}
 
 const app = express();
 app.disable("x-powered-by");
@@ -488,6 +502,38 @@ app.post("/api/orders", requireStudent, limiter(10, 60 * 1000), asyncRoute(async
 }));
 app.get("/api/orders/mine", requireStudent, asyncRoute(async (req, res) => res.json(await store.ordersForUser(req.user.id))));
 app.get("/api/orders", requireAdmin, asyncRoute(async (req, res) => res.json(await store.listOrders({ search: cleanText(req.query.search, 120) }))));
+app.post("/api/reservations", requireStudent, limiter(10, 60 * 1000), asyncRoute(async (req, res) => {
+  await store.expireReservations();
+  const bookId = cleanText(req.body?.bookId, 80);
+  const days = Number(req.body?.days);
+  const book = await store.getBook(bookId);
+  if (!book) return res.status(400).json({ error: "Book not found" });
+  if (!Number.isInteger(days) || days < 1 || days > 30) return res.status(400).json({ error: "Days must be from 1 to 30" });
+  const at = Date.now();
+  const result = await store.createReservation({
+    id: uid(), userId: req.user.id, bookId, title: book.title,
+    name: req.user.name, phone: req.user.phone, days, at,
+  }, RESERVATION_HOLD_DAYS);
+  if (result.queued) return res.status(202).json({ ok: true, queued: true, message: "Kitob tugaganda navbatga qo‘shildingiz" });
+  res.status(201).json({ ok: true, queued: false, reservation: publicReservation(result.reservation) });
+}));
+app.get("/api/reservations/mine", requireStudent, asyncRoute(async (req, res) => {
+  await store.expireReservations();
+  const rows = await store.reservationsForUser(req.user.id);
+  res.json(rows.map(publicReservation));
+}));
+app.get("/api/reservations", requireAdmin, asyncRoute(async (req, res) => {
+  await store.expireReservations();
+  const rows = await store.listReservations();
+  res.json(rows.map(publicReservation));
+}));
+app.patch("/api/reservations/:id/status", requireAdmin, asyncRoute(async (req, res) => {
+  const status = req.body?.status;
+  if (!["taken", "returned", "cancelled"].includes(status)) return res.status(400).json({ error: "Invalid reservation status" });
+  const reservation = await store.updateReservationStatus(req.params.id, status);
+  if (!reservation) return res.status(404).json({ error: "Reservation not found" });
+  res.json(publicReservation(reservation));
+}));
 app.patch("/api/orders/:id/status", requireAdmin, asyncRoute(async (req, res) => {
   const status = req.body?.status;
   if (!["new", "taken", "returned"].includes(status)) return res.status(400).json({ error: "Invalid order status" });

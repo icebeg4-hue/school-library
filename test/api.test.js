@@ -132,6 +132,28 @@ require("node:test").test("migrates the JSON library and secures student/admin o
   assert.equal(adminLogin.response.status, 200);
   const adminCookie = cookieFrom(adminLogin);
   assert.equal(adminLogin.data.user.role, "admin");
+  const reserved = await request("/api/reservations", {
+    method: "POST",
+    cookie: studentCookie,
+    json: { bookId: legacyBookId, days: 5 },
+  });
+  assert.equal(reserved.response.status, 201);
+  assert.equal(reserved.data.reservation.status, "reserved");
+  const reservedId = reserved.data.reservation.id;
+  const pickedUp = await request(`/api/reservations/${reservedId}/status`, {
+    method: "PATCH",
+    cookie: adminCookie,
+    json: { status: "taken" },
+  });
+  assert.equal(pickedUp.response.status, 200);
+  assert.equal(pickedUp.data.status, "taken");
+  const reservationReturned = await request(`/api/reservations/${reservedId}/status`, {
+    method: "PATCH",
+    cookie: adminCookie,
+    json: { status: "returned" },
+  });
+  assert.equal(reservationReturned.response.status, 200);
+  assert.equal(reservationReturned.data.status, "returned");
   assert.equal((await request("/api/blob-upload-token", {
     method: "POST", cookie: studentCookie, json: { type: "cover" },
   })).response.status, 401);

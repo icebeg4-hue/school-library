@@ -83,6 +83,28 @@ const schema = `
     finished_at BIGINT NOT NULL,
     PRIMARY KEY(user_id, book_id)
   );
+  CREATE TABLE IF NOT EXISTS reservations (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    book_id TEXT REFERENCES books(id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    name TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    days INTEGER NOT NULL CHECK (days BETWEEN 1 AND 30),
+    "at" BIGINT NOT NULL,
+    pickup_expires_at BIGINT NOT NULL,
+    return_by BIGINT,
+    status TEXT NOT NULL CHECK (status IN ('reserved', 'taken', 'returned', 'expired', 'cancelled')),
+    returned_at BIGINT,
+    picked_up_at BIGINT
+  );
+  CREATE TABLE IF NOT EXISTS waiting_queue (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    joined_at BIGINT NOT NULL,
+    UNIQUE(user_id, book_id)
+  );
   CREATE TABLE IF NOT EXISTS orders (
     id TEXT PRIMARY KEY,
     user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
@@ -179,6 +201,17 @@ function toUser(row) {
   return {
     id: row.id, name: row.name, phone: row.phone, grade: row.grade,
     passwordHash: row.password_hash, createdAt: Number(row.created_at),
+  };
+}
+function toReservation(row) {
+  if (!row) return null;
+  return {
+    id: row.id, userId: row.user_id, bookId: row.book_id, title: row.title,
+    name: row.name, phone: row.phone, days: Number(row.days), at: Number(row.at),
+    pickupExpiresAt: Number(row.pickup_expires_at),
+    returnBy: row.return_by === null ? null : Number(row.return_by),
+    status: row.status, returnedAt: row.returned_at === null ? null : Number(row.returned_at),
+    pickedUpAt: row.picked_up_at === null ? null : Number(row.picked_up_at),
   };
 }
 
@@ -389,6 +422,55 @@ const store = {
   },
   markFinished: async (userId, bookId, finishedAt) => {
     await query("INSERT INTO finished_books (user_id, book_id, finished_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [userId, bookId, finishedAt]);
+  },
+  createReservation: (reservation, holdDays) => transaction(async (client) => {
+    const updated = await client.query("UPDATE books SET available=available-1 WHERE id=$1 AND available>0 RETURNING id", [reservation.bookId]);
+    if (updated.rowCount !== 1) {
+      await client.query("INSERT INTO waiting_queue (id, user_id, book_id, joined_at) VALUES ($1, $2, $3, $4) ON CONFLICT(user_id, book_id) DO NOTHING", [reservation.id + "-queue", reservation.userId, reservation.bookId, reservation.at]);
+      return { queued: true };
+    }
+    await client.query(`
+      INSERT INTO reservations (id, user_id, book_id, title, name, phone, days, "at", pickup_expires_at, return_by, status)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL, 'reserved')
+    `, [reservation.id, reservation.userId, reservation.bookId, reservation.title, reservation.name, reservation.phone, reservation.days, reservation.at, reservation.at + holdDays * 864e5]);
+    const result = await client.query("SELECT * FROM reservations WHERE id=$1", [reservation.id]);
+    return { queued: false, reservation: toReservation(result.rows[0]) };
+  }),
+  listReservations: async () => {
+    const result = await query('SELECT * FROM reservations ORDER BY "at" DESC');
+    return result.rows.map(toReservation);
+  },
+  reservationsForUser: async (userId) => {
+    const result = await query('SELECT * FROM reservations WHERE user_id=$1 ORDER BY "at" DESC', [userId]);
+    return result.rows.map(toReservation);
+  },
+  updateReservationStatus: (id, status, now = Date.now()) => transaction(async (client) => {
+    const selected = await client.query("SELECT * FROM reservations WHERE id=$1 FOR UPDATE", [id]);
+    const reservation = selected.rows[0];
+    if (!reservation) return null;
+    if (status === "taken" && reservation.status === "reserved") {
+      await client.query("UPDATE reservations SET status='taken', picked_up_at=$1, return_by=$2 WHERE id=$3", [now, now + reservation.days * 864e5, id]);
+    } else if (status === "returned" && reservation.status !== "returned") {
+      await client.query("UPDATE reservations SET status='returned', returned_at=$1 WHERE id=$2", [now, id]);
+      if (reservation.book_id) await client.query("UPDATE books SET available=LEAST(copies, available+1) WHERE id=$1", [reservation.book_id]);
+    } else if (status === "cancelled" && !["returned", "cancelled"].includes(reservation.status)) {
+      await client.query("UPDATE reservations SET status='cancelled', returned_at=$1 WHERE id=$2", [now, id]);
+      if (reservation.book_id) await client.query("UPDATE books SET available=LEAST(copies, available+1) WHERE id=$1", [reservation.book_id]);
+    } else {
+      return toReservation(reservation);
+    }
+    const result = await client.query("SELECT * FROM reservations WHERE id=$1", [id]);
+    return toReservation(result.rows[0]);
+  }),
+  expireReservations: async (now = Date.now()) => {
+    const expired = await query("SELECT * FROM reservations WHERE status='reserved' AND pickup_expires_at<= $1", [now]);
+    for (const reservation of expired.rows) {
+      await transaction(async (client) => {
+        await client.query("UPDATE reservations SET status='expired' WHERE id=$1", [reservation.id]);
+        if (reservation.book_id) await client.query("UPDATE books SET available=LEAST(copies, available+1) WHERE id=$1", [reservation.book_id]);
+      });
+    }
+    return expired.rows.length;
   },
   startBorrow: async (borrow) => {
     await query(`

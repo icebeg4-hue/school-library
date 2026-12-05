@@ -50,6 +50,11 @@ if (postgresUrl) {
     quizAttemptCount: reject,
     recordQuizAttempt: reject,
     markFinished: reject,
+    createReservation: reject,
+    listReservations: reject,
+    reservationsForUser: reject,
+    updateReservationStatus: reject,
+    expireReservations: reject,
     close: () => {},
   };
 } else {
@@ -140,6 +145,28 @@ db.exec(`
     book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
     finished_at INTEGER NOT NULL,
     PRIMARY KEY(user_id, book_id)
+  );
+  CREATE TABLE IF NOT EXISTS reservations (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    book_id TEXT REFERENCES books(id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    name TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    days INTEGER NOT NULL CHECK (days BETWEEN 1 AND 30),
+    at INTEGER NOT NULL,
+    pickup_expires_at INTEGER NOT NULL,
+    return_by INTEGER,
+    status TEXT NOT NULL CHECK (status IN ('reserved', 'taken', 'returned', 'expired', 'cancelled')),
+    returned_at INTEGER,
+    picked_up_at INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS waiting_queue (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    joined_at INTEGER NOT NULL,
+    UNIQUE(user_id, book_id)
   );
   CREATE TABLE IF NOT EXISTS orders (
     id TEXT PRIMARY KEY,
@@ -392,6 +419,43 @@ const store = {
     `).get(Date.now());
     return { totalBooks: row.total_books, activeOrders: row.active_orders, overdue: row.overdue, students: row.students, weeklyOrders: weeklyStats() };
   },
+  createReservation: (reservation, holdDays) => db.transaction(() => {
+    const changed = db.prepare("UPDATE books SET available=available-1 WHERE id=? AND available>0").run(reservation.bookId);
+    if (changed.changes !== 1) {
+      db.prepare("INSERT OR IGNORE INTO waiting_queue (id, user_id, book_id, joined_at) VALUES (?, ?, ?, ?)").run(reservation.id + "-queue", reservation.userId, reservation.bookId, reservation.at);
+      return { queued: true };
+    }
+    db.prepare(`
+      INSERT INTO reservations (id, user_id, book_id, title, name, phone, days, at, pickup_expires_at, return_by, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'reserved')
+    `).run(reservation.id, reservation.userId, reservation.bookId, reservation.title, reservation.name, reservation.phone, reservation.days, reservation.at, reservation.at + holdDays * 864e5);
+    return { queued: false, reservation: db.prepare("SELECT * FROM reservations WHERE id=?").get(reservation.id) };
+  })(),
+  listReservations: () => db.prepare("SELECT * FROM reservations ORDER BY at DESC").all(),
+  reservationsForUser: (userId) => db.prepare("SELECT * FROM reservations WHERE user_id=? ORDER BY at DESC").all(userId),
+  updateReservationStatus: (id, status, now = Date.now()) => db.transaction(() => {
+    const reservation = db.prepare("SELECT * FROM reservations WHERE id=?").get(id);
+    if (!reservation) return null;
+    if (status === "taken" && reservation.status === "reserved") {
+      db.prepare("UPDATE reservations SET status='taken', picked_up_at=?, return_by=? WHERE id=?").run(now, now + reservation.days * 864e5, id);
+    } else if (status === "returned" && reservation.status !== "returned") {
+      db.prepare("UPDATE reservations SET status='returned', returned_at=? WHERE id=?").run(now, id);
+      if (reservation.book_id) db.prepare("UPDATE books SET available=MIN(copies, available+1) WHERE id=?").run(reservation.book_id);
+    } else if (status === "cancelled" && !["returned", "cancelled"].includes(reservation.status)) {
+      db.prepare("UPDATE reservations SET status='cancelled', returned_at=? WHERE id=?").run(now, id);
+      if (reservation.book_id) db.prepare("UPDATE books SET available=MIN(copies, available+1) WHERE id=?").run(reservation.book_id);
+    } else {
+      return reservation;
+    }
+    return db.prepare("SELECT * FROM reservations WHERE id=?").get(id);
+  })(),
+  expireReservations: (now = Date.now()) => db.transaction(() => {
+    const expired = db.prepare("SELECT * FROM reservations WHERE status='reserved' AND pickup_expires_at<=?").all(now);
+    const update = db.prepare("UPDATE reservations SET status='expired' WHERE id=?");
+    const restore = db.prepare("UPDATE books SET available=MIN(copies, available+1) WHERE id=?");
+    expired.forEach((reservation) => { update.run(reservation.id); if (reservation.book_id) restore.run(reservation.book_id); });
+    return expired.length;
+  })(),
   saveQuiz: (bookId, config, questions) => db.transaction(() => {
     db.prepare(`
       INSERT INTO quizzes (book_id, pass_mark, time_limit, max_attempts)

@@ -426,9 +426,9 @@ function openBook(book, orderAfterLogin = false) {
     const submit = $("button[type=submit]", orderForm);
     submit.disabled = true;
     try {
-      await api("/api/orders", { json: { bookId: book.id, days: Number(daysSelect.value) } });
+      const result = await api("/api/reservations", { json: { bookId: book.id, days: Number(daysSelect.value) } });
       closeSheet();
-      toast(t("ordered"));
+      toast(result.queued ? "Navbatga qo‘shildingiz" : "Kitob band qilindi");
       if (state.activeView === "orders") loadMyOrders();
     } catch (error) { toast(error.message, true); }
     finally { submit.disabled = false; }
@@ -582,7 +582,7 @@ function renderSignedProfile() {
 async function loadMyOrders() {
   if (state.me?.role !== "student") return;
   try {
-    state.orders = await api("/api/orders/mine");
+    state.orders = await api("/api/reservations/mine");
     renderMyOrders();
   } catch (error) { toast(error.message, true); }
 }
@@ -595,12 +595,22 @@ function renderMyOrders() {
     const info = make("div");
     info.append(make("h3", order.title));
     info.append(make("p", `${t("orderDate")}: ${formatDate(order.at)}`));
-    const due = new Date(order.returnBy || (order.at + order.days * 864e5));
+    const dueValue = order.status === "reserved" ? (order.pickupExpiresAt || order.at + 3 * 864e5) : (order.returnBy || (order.at + order.days * 864e5));
+    const due = new Date(dueValue);
     const left = Math.ceil((due.getTime() - Date.now()) / 864e5);
     const late = order.status !== "returned" && left < 0;
-    const dueText = order.status === "returned" ? `${t("returnDate")}: ${formatDate(due)}` : left < 0 ? t("overdue", { days: String(Math.abs(left)) }) : left === 0 ? t("dueToday") : t("daysLeft", { days: String(left) });
-    info.append(make("p", `${t("returnDate")}: ${formatDate(due)} · ${dueText}`, "order-deadline"));
-    const badge = make("span", t(order.status === "returned" ? "statusReturned" : order.status === "taken" ? "statusTaken" : "statusNew"), `status-badge${order.status === "returned" ? " returned" : order.status === "taken" ? " taken" : ""}${late ? " overdue" : ""}`);
+    const dueText = order.status === "reserved" ? `Olib ketish muddati: ${formatDate(due)}`
+      : order.status === "returned" ? `${t("returnDate")}: ${formatDate(due)}`
+      : order.status === "expired" ? "Bron muddatidan o‘tgan"
+      : order.status === "cancelled" ? "Bekor qilingan"
+      : left < 0 ? t("overdue", { days: String(Math.abs(left)) }) : left === 0 ? t("dueToday") : t("daysLeft", { days: String(left) });
+    info.append(make("p", dueText, "order-deadline"));
+    const statusLabel = order.status === "reserved" ? "Bron qilingan"
+      : order.status === "taken" ? "Olingan"
+      : order.status === "returned" ? "Qaytarilgan"
+      : order.status === "expired" ? "Muddati o‘tgan"
+      : "Bekor qilingan";
+    const badge = make("span", statusLabel, `status-badge${order.status === "returned" ? " returned" : order.status === "taken" ? " taken" : ""}${late ? " overdue" : ""}`);
     if (late) badge.textContent = t("overdue", { days: String(Math.abs(left)) });
     card.classList.toggle("overdue", late);
     card.append(info, badge);
@@ -614,7 +624,7 @@ function formatDate(value) {
 async function loadAdminOrders() {
   if (state.me?.role !== "admin") return;
   try {
-    state.orders = await api("/api/orders");
+    state.orders = await api("/api/reservations");
     renderAdmin();
   } catch (error) {
     if (error.message !== "Unauthorized") toast(error.message, true);
@@ -799,41 +809,42 @@ function renderAdmin() {
   $("#adminNoOrders").classList.toggle("hide", filtered.length > 0);
   filtered.slice().sort((a, b) => b.at - a.at).forEach((order) => {
     const tr = make("tr");
-    const due = new Date(order.returnBy || order.at + order.days * 864e5);
-    const late = order.status !== "returned" && due.getTime() < Date.now();
-    [["O'quvchi", order.name], ["Telefon", order.phone], ["Kitob", order.title], ["Muddat", `${order.days} kun`], ["Buyurtma", formatDate(order.at)], ["Qaytarish", formatDate(due)]]
+    const dueValue = order.status === "reserved" ? (order.pickupExpiresAt || order.at + 3 * 864e5) : (order.returnBy || order.at + order.days * 864e5);
+    const due = new Date(dueValue);
+    const late = ["reserved", "taken"].includes(order.status) && due.getTime() < Date.now();
+    [["O'quvchi", order.name], ["Telefon", order.phone], ["Kitob", order.title], ["Muddat", `${order.days} kun`], ["Buyurtma", formatDate(order.at)], [order.status === "reserved" ? "Olib ketish" : "Qaytarish", formatDate(due)]]
       .forEach(([label, value]) => tr.append(makeTableCell(label, value)));
     const status = makeTableCell("Holat", "");
-    status.append(make("span", t(late ? "overdue" : order.status === "returned" ? "statusReturned" : order.status === "taken" ? "statusTaken" : "statusNew", late ? { days: String(Math.ceil((Date.now() - due.getTime()) / 864e5)) } : {}), `status-badge${late ? " overdue" : order.status === "returned" ? " returned" : " taken"}`));
+    const statusLabel = late ? "Muddati o'tgan" : order.status === "reserved" ? "Bron qilingan" : order.status === "taken" ? "Olingan" : order.status === "returned" ? "Qaytarilgan" : order.status === "expired" ? "Muddat tugagan" : "Bekor qilingan";
+    status.append(make("span", statusLabel, `status-badge${late ? " overdue" : order.status === "returned" ? " returned" : order.status === "taken" ? " taken" : ""}`));
     tr.append(status);
     const actions = makeTableCell("Amallar", "");
     actions.dataset.actions = "true";
-    if (order.status !== "returned") {
-      const nextStatus = order.status === "new" ? "taken" : "returned";
-      const returned = make("button", t(nextStatus === "taken" ? "takeBook" : "markReturned"), "table-action return");
+    if (!["returned", "cancelled", "expired"].includes(order.status)) {
+      const nextStatus = order.status === "reserved" ? "taken" : "returned";
+      const returned = make("button", nextStatus === "taken" ? "Olib ketildi" : t("markReturned"), "table-action return");
       returned.type = "button";
       returned.onclick = async () => {
         try {
-          await api(`/api/orders/${encodeURIComponent(order.id)}/status`, { method: "PATCH", json: { status: nextStatus } });
+          await api(`/api/reservations/${encodeURIComponent(order.id)}/status`, { method: "PATCH", json: { status: nextStatus } });
           await Promise.all([loadAdminOrders(), loadBooks(), loadAdminStats()]);
           toast(nextStatus === "returned" ? t("returned") : t("takeBook"));
         }
         catch (error) { toast(error.message, true); }
       };
       actions.append(returned);
+      const cancel = make("button", "Bekor qilish", "table-action delete");
+      cancel.type = "button";
+      cancel.onclick = async () => {
+        if (!window.confirm("Bronni bekor qilasizmi?")) return;
+        try {
+          await api(`/api/reservations/${encodeURIComponent(order.id)}/status`, { method: "PATCH", json: { status: "cancelled" } });
+          await Promise.all([loadAdminOrders(), loadBooks(), loadAdminStats()]);
+          toast("Bron bekor qilindi");
+        } catch (error) { toast(error.message, true); }
+      };
+      actions.append(cancel);
     }
-    const remove = make("button", "×", "table-action delete");
-    remove.type = "button";
-    remove.setAttribute("aria-label", t("deleteBook"));
-    remove.onclick = async () => {
-      if (!window.confirm("Buyurtmani o'chirasizmi?")) return;
-      try {
-        await api(`/api/orders/${encodeURIComponent(order.id)}`, { method: "DELETE" });
-        await Promise.all([loadAdminOrders(), loadBooks(), loadAdminStats()]);
-      }
-      catch (error) { toast(error.message, true); }
-    };
-    actions.append(remove);
     tr.append(actions);
     orderRows.append(tr);
   });
