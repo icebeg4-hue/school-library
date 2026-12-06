@@ -368,7 +368,7 @@ app.get("/api/app/availability", asyncRoute(async (req, res) => {
     available: false,
     size: 0,
     version: APP_VERSION,
-    mediaStorage: IS_VERCEL && USE_BLOB_STORAGE ? "vercel-blob" : "local",
+    mediaStorage: IS_VERCEL ? (USE_BLOB_STORAGE ? "vercel-blob" : "unavailable") : "local",
     databaseConfigured: store.configured !== false,
   });
 }));
@@ -708,6 +708,9 @@ app.post("/api/books", requireAdmin, bookUpload, asyncRoute(async (req, res) => 
   }
   const files = req.files || {};
   const requestedUrls = [req.body?.coverUrl, req.body?.audioUrl].filter(Boolean);
+  if (IS_VERCEL && req.body?.pdfUrl) {
+    return res.status(400).json({ error: "Private PDF reading is not available on this Vercel setup. Add the book without a PDF." });
+  }
   if (IS_VERCEL && requestedUrls.some((url) => !isPublicBlobUrl(url))) {
     return res.status(400).json({ error: "Book media must use a Vercel Blob URL" });
   }
@@ -762,6 +765,9 @@ app.put("/api/books/:id", requireAdmin, bookUpload, asyncRoute(async (req, res) 
   }
   const files = req.files || {};
   const requestedUrls = [req.body?.coverUrl, req.body?.audioUrl].filter(Boolean);
+  if (IS_VERCEL && req.body?.pdfUrl) {
+    return res.status(400).json({ error: "Private PDF reading is not available on this Vercel setup. Edit the book without a PDF." });
+  }
   if (IS_VERCEL && requestedUrls.some((url) => !isPublicBlobUrl(url))) {
     return res.status(400).json({ error: "Book media must use a Vercel Blob URL" });
   }
@@ -797,6 +803,7 @@ app.delete("/api/books/:id", requireAdmin, asyncRoute(async (req, res) => {
   if (!book) return res.status(404).json({ error: "Book not found" });
   await removeFile(book.coverUrl);
   await removeFile(book.audioUrl);
+  if (isPublicBlobUrl(book.pdfUrl)) await removeFile(book.pdfUrl);
   removePrivatePdf(book);
   res.json({ ok: true });
 }));
