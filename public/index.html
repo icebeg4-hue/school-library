@@ -174,8 +174,9 @@
         <form class="admin-add-form" id="addBookForm">
           <h2>Yangi kitob qo'shish</h2>
           <div class="form-columns"><label class="field"><span>Nomi</span><input name="title" placeholder=" " maxlength="120" required></label><label class="field"><span>Muallif</span><input name="author" placeholder=" " maxlength="80"></label></div>
-          <div class="form-columns"><label class="field"><span>Janr / kategoriya</span><select name="category" id="addBookCategory" required></select></label><label class="field"><span>Yangi janr (ixtiyoriy)</span><input name="newCategory" placeholder="Masalan: Fantastika" maxlength="50"></label></div>
-          <div class="form-columns"><label class="field"><span>Nusxalar soni</span><input name="copies" type="number" min="0" max="10000" value="1" required></label><label class="field"><span>PDF o‘qish oynasi (kun)</span><input name="readingDays" type="number" min="1" max="365" value="30" required></label></div>
+          <div class="form-columns"><label class="field"><span>Janr / kategoriya</span><input name="category" id="addBookCategory" list="genreSuggestions" placeholder="Tanlang yoki yozing" maxlength="50" required></label><label class="field"><span>Nusxalar soni</span><input name="copies" type="number" min="0" max="10000" value="1" required></label></div>
+          <datalist id="genreSuggestions"></datalist>
+          <div class="form-columns"><label class="field"><span>PDF o‘qish oynasi (kun)</span><input name="readingDays" type="number" min="1" max="365" value="30" required></label></div>
           <label class="field"><span>Tavsif</span><textarea name="description" placeholder=" " maxlength="2000" rows="4"></textarea></label>
           <div class="form-columns"><label class="check-field"><input name="marathon" type="checkbox"><span>Marathon kitobi</span></label><label class="field"><span>Virtual PDF</span><input name="pdf" type="file" accept="application/pdf"></label></div>
           <div class="form-columns"><label class="field"><span>Muqova (ixtiyoriy)</span><input name="cover" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label><label class="field"><span>Audio fayl — MP3, M4A, WAV, OGG, WEBM (ixtiyoriy)</span><input name="audio" type="file" accept="audio/mpeg,audio/mp4,audio/x-m4a,audio/wav,audio/x-wav,audio/ogg,audio/webm"></label></div>
@@ -258,7 +259,7 @@
       <form class="admin-add-form" id="editBookForm">
         <label class="field"><span>Nomi</span><input name="title" placeholder=" " maxlength="120" required></label>
         <label class="field"><span>Muallif</span><input name="author" placeholder=" " maxlength="80" required></label>
-        <label class="field"><span>Kategoriya</span><input name="category" placeholder=" " maxlength="50" required></label>
+        <label class="field"><span>Janr / kategoriya</span><input name="category" list="genreSuggestions" placeholder="Tanlang yoki yozing" maxlength="50" required></label>
         <label class="field"><span>Nusxalar soni</span><input name="copies" type="number" min="0" max="10000" required></label>
         <label class="field"><span>Tavsif</span><textarea name="description" maxlength="2000" rows="4" placeholder=" "></textarea></label>
         <label class="check-field"><input name="marathon" type="checkbox"><span>Marathon kitobi</span></label>

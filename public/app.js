@@ -221,14 +221,14 @@ function renderCategories() {
   const bookCategory = $("#addBookCategory");
   if (bookCategory) {
     const current = bookCategory.value;
-    bookCategory.replaceChildren();
+    const suggestions = $("#genreSuggestions");
+    suggestions.replaceChildren();
     ["Boshqa", ...categories.filter((category) => category !== "Boshqa")].forEach((category) => {
       const option = document.createElement("option");
       option.value = category;
-      option.textContent = category;
-      bookCategory.append(option);
+      suggestions.append(option);
     });
-    if (categories.includes(current)) bookCategory.value = current;
+    if (!bookCategory.value && categories.includes(current)) bookCategory.value = current;
   }
   if (categories.length < 2) return;
   const list = [["all", t("categoryAll")], ...categories.map((category) => [category, category])];
@@ -1200,7 +1200,7 @@ async function addBook(event) {
       const audioBlob = audio ? await uploadMedia(audio, "audio") : null;
       if (audioBlob) uploaded.push(audioBlob.url);
       const book = Object.fromEntries(fields.entries());
-      book.category = String(fields.get("newCategory") || fields.get("category") || "Boshqa").trim();
+      book.category = String(fields.get("category") || "Boshqa").trim();
       book.description = String(fields.get("description") || "").trim();
       book.marathon = fields.has("marathon");
       book.readingDays = Number(fields.get("readingDays") || 30);
