@@ -98,11 +98,18 @@ available for development.
    uploaded directly from the browser; the server issues tokens only to
    authenticated administrators and limits file types and size. Without Blob,
    administrators can still add books without media files.
-4. Add `ADMIN_USER` and a unique `ADMIN_PASS` (at least 12 characters) under
+4. To enable PDF uploads and the protected reader, create a second **private**
+   Blob store and connect it to the same project. Set its custom environment
+   variable prefix to `PRIVATE_BLOB`, and enable its read-write token. The app
+   uses `PRIVATE_BLOB_STORE_ID` and `PRIVATE_BLOB_READ_WRITE_TOKEN` for this
+   store. Keep the existing public store connected for covers and audio.
+   Uploaded PDFs and rendered pages stay private; the API serves each page only
+   to a student with an active reading window.
+5. Add `ADMIN_USER` and a unique `ADMIN_PASS` (at least 12 characters) under
    Project Settings → Environment Variables. Do not put either secret in
    source control. Use only free-tier resources unless you explicitly choose
    to upgrade; check the provider dashboards for current quotas and billing.
-5. Redeploy after connecting the database, Blob store, and environment
+6. Redeploy after connecting the database, both Blob stores, and environment
    variables. Open the production URL from Vercel's Deployments page. The
    catalog starts empty until an administrator adds books.
 
@@ -110,9 +117,8 @@ Vercel's static frontend and API share one origin, so the default API base
 setting works without a domain or CORS override. Keep student data in the
 connected database, not in the repository.
 
-Virtual PDF reading requires the self-hosted setup with persistent disk
-storage. Vercel deployments disable PDF uploads because their reader serves
-private page images from persistent local storage.
+On Vercel, PDFs and rendered reader pages are stored in the separate private
+Blob store. A private store connection is required to enable PDF uploads.
 
 ## PWA install and offline behavior
 
