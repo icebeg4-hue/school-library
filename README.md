@@ -96,7 +96,8 @@ available for development.
 3. Create a **public** Vercel Blob store and connect it to the project. Enable
    the `BLOB_READ_WRITE_TOKEN` environment variable. Covers and audio are
    uploaded directly from the browser; the server issues tokens only to
-   authenticated administrators and limits file types and size.
+   authenticated administrators and limits file types and size. Without Blob,
+   administrators can still add books without media files.
 4. Add `ADMIN_USER` and a unique `ADMIN_PASS` (at least 12 characters) under
    Project Settings → Environment Variables. Do not put either secret in
    source control. Use only free-tier resources unless you explicitly choose
@@ -108,6 +109,10 @@ available for development.
 Vercel's static frontend and API share one origin, so the default API base
 setting works without a domain or CORS override. Keep student data in the
 connected database, not in the repository.
+
+Virtual PDF reading requires the self-hosted setup with persistent disk
+storage. Vercel deployments disable PDF uploads because their reader serves
+private page images from persistent local storage.
 
 ## PWA install and offline behavior
 

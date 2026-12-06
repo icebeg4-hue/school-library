@@ -16,6 +16,7 @@ const legacyOrderId = "legacy-order-id";
 let server;
 let baseUrl;
 let port;
+let startupOutput = "";
 
 async function availablePort() {
   const listener = net.createServer();
@@ -38,17 +39,22 @@ async function startServer() {
       UPLOAD_DIR: uploadDir,
       CORS_ORIGINS: "https://localhost",
     },
-    stdio: "ignore",
+    stdio: ["ignore", "pipe", "pipe"],
   });
-  for (let attempt = 0; attempt < 60; attempt += 1) {
-    if (server.exitCode !== null) throw new Error(`Test server exited with ${server.exitCode}`);
+  for (const stream of [server.stdout, server.stderr]) {
+    stream.on("data", (chunk) => {
+      startupOutput = `${startupOutput}${chunk}`.slice(-4000);
+    });
+  }
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (server.exitCode !== null) throw new Error(`Test server exited with ${server.exitCode}: ${startupOutput.trim()}`);
     try {
       const response = await fetch(`${baseUrl}/api/app/availability`);
       if (response.ok) return;
     } catch {}
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
-  throw new Error("Test server did not start");
+  throw new Error(`Test server did not start within 30 seconds: ${startupOutput.trim()}`);
 }
 async function stopServer() {
   if (!server || server.exitCode !== null) return;
@@ -204,6 +210,9 @@ require("node:test").test("migrates the JSON library and secures student/admin o
   assert.equal((await request("/api/blob-upload-token", {
     method: "POST", cookie: adminCookie, json: { type: "document" },
   })).response.status, 400);
+  assert.equal((await request("/api/blob-upload-token", {
+    method: "POST", cookie: adminCookie, json: { type: "pdf" },
+  })).response.status, 400);
   assert.equal((await request("/api/admin/stats", { cookie: studentCookie })).response.status, 401);
 
   const quizQuestions = Array.from({ length: 30 }, (_, index) => ({
@@ -245,6 +254,15 @@ require("node:test").test("migrates the JSON library and secures student/admin o
   assert.equal(created.response.status, 201);
   assert.equal(created.data.available, 1);
 
+  const createdWithoutMedia = await request("/api/books", {
+    method: "POST",
+    cookie: adminCookie,
+    json: { title: "JSON Book", author: "Test Writer", category: "Stories", copies: 2, readingDays: 30 },
+  });
+  assert.equal(createdWithoutMedia.response.status, 201);
+  assert.equal(createdWithoutMedia.data.title, "JSON Book");
+  assert.equal(createdWithoutMedia.data.available, 2);
+
   const order = await request("/api/orders", {
     method: "POST",
     cookie: studentCookie,
@@ -279,7 +297,7 @@ require("node:test").test("migrates the JSON library and secures student/admin o
   assert.equal(returned.data.order.status, "returned");
   assert.equal((await request("/api/books")).data.find((book) => book.id === created.data.id).available, 1);
   assert.equal((await request("/api/admin/students", { cookie: adminCookie })).data.length, 2);
-  assert.equal((await request("/api/admin/stats", { cookie: adminCookie })).data.totalBooks, 6);
+  assert.equal((await request("/api/admin/stats", { cookie: adminCookie })).data.totalBooks, 7);
 
   const database = new Database(path.join(dataDir, "library.sqlite"), { readonly: true });
   const passwordHash = database.prepare("SELECT password_hash FROM users WHERE phone = ?").get("+998901110001").password_hash;

@@ -34,6 +34,7 @@ const copy = {
     invalidPhone: "Telefon raqamini +998 90 123 45 67 ko'rinishida kiriting.",
     passwordMismatch: "Parollar mos kelmadi.", passwordMin: "Parol kamida 6 ta belgidan iborat bo'lishi kerak.",
     downloadUnavailable: "Brauzer hozir PWA o‘rnatishni qo‘llamaydi.", downloadSize: "Ilova · {version}",
+    requestTooLarge: "So‘rov hajmi hosting limitidan oshdi. Kitobni media fayllarisiz qo‘shing yoki Vercel Blob’ni ulang.",
     loginRequired: "Buyurtma berish uchun avval hisobingizga kiring.", statusNew: "Yangi", statusTaken: "Olingan",
     statusReturned: "Qaytarilgan", dueToday: "Bugun qaytarish kerak", daysLeft: "{days} kun qoldi",
     overdue: "{days} kun kechikdi", returnDate: "Qaytarish muddati", orderDate: "Buyurtma sanasi",
@@ -70,6 +71,7 @@ const copy = {
     invalidPhone: "Enter a phone number in the +998 90 123 45 67 format.", passwordMismatch: "Passwords do not match.",
     passwordMin: "Password must be at least 6 characters.",     downloadUnavailable: "This browser doesn't offer PWA installation right now.",
     downloadSize: "App · {version} · {size}", loginRequired: "Sign in before placing an order.",
+    requestTooLarge: "The request exceeds the hosting limit. Add the book without media or connect Vercel Blob.",
     statusNew: "New", statusTaken: "Checked out", statusReturned: "Returned", dueToday: "Due today",
     daysLeft: "{days} days left", overdue: "{days} days overdue", returnDate: "Return by", orderDate: "Ordered",
     categoryAll: "All books", downloadIos: "For iPhone or iPad", registeredAs: "Your account",
@@ -107,6 +109,7 @@ const copy = {
     invalidPhone: "Введите номер в формате +998 90 123 45 67.", passwordMismatch: "Пароли не совпадают.",
     passwordMin: "Пароль должен содержать не менее 6 символов.",     downloadUnavailable: "Этот браузер сейчас не предлагает установку PWA.",
     downloadSize: "Приложение · {version} · {size}", loginRequired: "Войдите, чтобы оформить заказ.",
+    requestTooLarge: "Размер запроса превышает лимит хостинга. Добавьте книгу без файлов или подключите Vercel Blob.",
     statusNew: "Новый", statusTaken: "На руках", statusReturned: "Возвращена", dueToday: "Вернуть сегодня",
     daysLeft: "Осталось {days} дн.", overdue: "Просрочено на {days} дн.", returnDate: "Вернуть до", orderDate: "Заказан",
     categoryAll: "Все книги", downloadIos: "Для iPhone или iPad", registeredAs: "Ваш аккаунт",
@@ -122,7 +125,7 @@ const copy = {
 const state = {
   books: [], orders: [], me: null, activeView: "books", currentBook: null,
   activeCategory: "all", audioOnly: false, language: localStorage.getItem("library-language") || "uz",
-  installPrompt: null, downloadInfo: null, mediaStorage: "local", loadingBooks: true, adminTimer: null,
+  installPrompt: null, downloadInfo: null, mediaStorage: "unknown", mediaStorageKnown: false, loadingBooks: true, adminTimer: null,
   bookOffset: 0, bookTotal: 0, pageSize: 16, categories: [], currentEditId: null, stats: null,
   quizBookId: null, marathonTimer: null,
 };
@@ -158,6 +161,7 @@ async function api(url, options = {}) {
   }
   const response = await fetch(apiUrl(url), request);
   const data = await response.json().catch(() => ({}));
+  if (response.status === 413) throw new Error(t("requestTooLarge"));
   if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
   return data;
 }
@@ -485,20 +489,51 @@ function closeModal(modal) {
 async function loadDownloadInfo() {
   try {
     state.downloadInfo = await api("/api/app/availability");
-    state.mediaStorage = state.downloadInfo.mediaStorage || "local";
-    const vercelPdfUnavailable = state.mediaStorage === "vercel-blob";
-    $$('input[name="pdf"]').forEach((input) => {
-      input.disabled = vercelPdfUnavailable;
-      if (vercelPdfUnavailable) input.closest(".field")?.setAttribute("title", "Virtual PDF Vercel’da o‘chirilgan. PDF uchun persistent server kerak.");
-    });
+    state.mediaStorage = state.downloadInfo.mediaStorage || "unknown";
+    state.mediaStorageKnown = state.mediaStorage !== "unknown";
     $$("[data-download-meta]").forEach((node) => {
       node.textContent = state.downloadInfo.available
         ? t("downloadSize", { version: state.downloadInfo.version, size: formatBytes(state.downloadInfo.size) })
         : t("downloadMeta");
     });
-  } catch { state.downloadInfo = { available: false }; }
+  } catch {
+    state.downloadInfo = { available: false };
+    state.mediaStorage = "unknown";
+    state.mediaStorageKnown = false;
+  }
+  updateMediaInputAvailability();
   const installed = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true || Boolean(window.Capacitor?.isNativePlatform?.());
   if (installed) $$("[data-download]").forEach((button) => button.classList.add("hide"));
+}
+function updateMediaInputAvailability() {
+  const local = state.mediaStorage === "local";
+  const cloud = state.mediaStorage === "vercel-blob";
+  const ready = state.mediaStorageKnown;
+  $$('input[name="cover"], input[name="audio"], input[name="pdf"]').forEach((input) => {
+    const supported = ready && (input.name === "pdf" ? local : local || cloud);
+    input.disabled = !supported;
+    if (supported) input.removeAttribute("title");
+    else input.title = !ready
+      ? "Server sozlamalari aniqlanmoqda."
+      : input.name === "pdf"
+        ? "Virtual PDF o‘qish uchun persistent server kerak."
+        : "Rasm/audio yuklash uchun Vercel Blob ulanishi kerak.";
+  });
+  const message = !ready
+    ? "Media sozlamasini aniqlab bo‘lmadi; kitobni media fayllarisiz qo‘shishingiz mumkin."
+    : state.mediaStorage === "unavailable"
+      ? "Vercel Blob ulanmagan. Kitobni media fayllarisiz qo‘shishingiz mumkin."
+      : cloud
+        ? "Vercel’da PDF virtual o‘qish yoqilmagan; muqova va audio yuklash mumkin."
+        : "";
+  $$('[data-media-storage-notice]').forEach((node) => {
+    node.textContent = message;
+    node.classList.toggle("hide", !message);
+  });
+}
+async function ensureMediaStorage() {
+  if (!state.mediaStorageKnown) await loadDownloadInfo();
+  return state.mediaStorageKnown ? state.mediaStorage : "unknown";
 }
 function formatBytes(bytes) {
   if (!bytes) return "PWA";
@@ -517,6 +552,15 @@ async function uploadMedia(file, type) {
     clientPayload: type,
     headers: { "x-school-upload-token": authorization.token },
   });
+}
+function bookMetadata(fields) {
+  const book = Object.fromEntries(fields.entries());
+  book.category = String(fields.get("category") || "Boshqa").trim();
+  book.description = String(fields.get("description") || "").trim();
+  book.marathon = fields.has("marathon");
+  book.readingDays = Number(fields.get("readingDays") || 30);
+  for (const name of ["cover", "audio", "pdf", "newCategory"]) delete book[name];
+  return book;
 }
 async function discardUploadedMedia(urls) {
   for (const url of urls) {
@@ -1205,25 +1249,23 @@ async function addBook(event) {
   button.disabled = true;
   const uploaded = [];
   try {
-    if (state.mediaStorage === "vercel-blob") {
-      if (pdf) throw new Error("Virtual PDF upload is available on the self-hosted server with a persistent disk.");
+    const mediaStorage = await ensureMediaStorage();
+    if (mediaStorage === "vercel-blob") {
       const coverBlob = cover ? await uploadMedia(cover, "cover") : null;
       if (coverBlob) uploaded.push(coverBlob.url);
       const audioBlob = audio ? await uploadMedia(audio, "audio") : null;
       if (audioBlob) uploaded.push(audioBlob.url);
-      const book = Object.fromEntries(fields.entries());
-      book.category = String(fields.get("category") || "Boshqa").trim();
-      book.description = String(fields.get("description") || "").trim();
-      book.marathon = fields.has("marathon");
-      book.readingDays = Number(fields.get("readingDays") || 30);
-      delete book.cover;
-      delete book.audio;
-      delete book.pdf;
-      delete book.newCategory;
+      const book = bookMetadata(fields);
       await api("/api/books", {
         method: "POST",
         json: { ...book, coverUrl: coverBlob?.url || null, audioUrl: audioBlob?.url || null },
       });
+    } else if (mediaStorage === "unavailable") {
+      if (cover || audio || pdf) throw new Error("Vercel Blob ulanmagan. Kitobni media fayllarisiz qo‘shing yoki avval Blob’ni ulang.");
+      await api("/api/books", { method: "POST", json: bookMetadata(fields) });
+    } else if (mediaStorage === "unknown") {
+      if (cover || audio || pdf) throw new Error("Media sozlamasini aniqlab bo‘lmadi. Media fayllarisiz qayta urinib ko‘ring yoki sahifani yangilang.");
+      await api("/api/books", { method: "POST", json: bookMetadata(fields) });
     } else {
       fields.delete("cover");
       fields.delete("audio");
@@ -1257,24 +1299,24 @@ async function editBook(event) {
   $(".form-error", form).textContent = "";
   const uploaded = [];
   try {
-    if (state.mediaStorage === "vercel-blob") {
+    const mediaStorage = await ensureMediaStorage();
+    if (mediaStorage === "vercel-blob") {
       if (pdf) throw new Error("Virtual PDF upload is available on the self-hosted server with a persistent disk.");
       const coverBlob = cover ? await uploadMedia(cover, "cover") : null;
       if (coverBlob) uploaded.push(coverBlob.url);
       const audioBlob = audio ? await uploadMedia(audio, "audio") : null;
       if (audioBlob) uploaded.push(audioBlob.url);
-      const book = Object.fromEntries(fields.entries());
-      delete book.cover;
-      delete book.audio;
-      delete book.pdf;
-      book.category = String(book.category || "Boshqa").trim();
-      book.description = String(book.description || "").trim();
-      book.marathon = fields.has("marathon");
-      book.readingDays = Number(fields.get("readingDays") || 30);
+      const book = bookMetadata(fields);
       await api(`/api/books/${encodeURIComponent(state.currentEditId)}`, {
         method: "PUT",
         json: { ...book, ...(coverBlob ? { coverUrl: coverBlob.url } : {}), ...(audioBlob ? { audioUrl: audioBlob.url } : {}) },
       });
+    } else if (mediaStorage === "unavailable") {
+      if (cover || audio || pdf) throw new Error("Vercel Blob ulanmagan. Media fayllarni tahrirlash uchun avval Blob’ni ulang.");
+      await api(`/api/books/${encodeURIComponent(state.currentEditId)}`, { method: "PUT", json: bookMetadata(fields) });
+    } else if (mediaStorage === "unknown") {
+      if (cover || audio || pdf) throw new Error("Media sozlamasini aniqlab bo‘lmadi. Media fayllarisiz qayta urinib ko‘ring yoki sahifani yangilang.");
+      await api(`/api/books/${encodeURIComponent(state.currentEditId)}`, { method: "PUT", json: bookMetadata(fields) });
     } else {
       for (const name of ["cover", "audio", "pdf"]) if (!form.elements[name]?.files.length) fields.delete(name);
       await api(`/api/books/${encodeURIComponent(state.currentEditId)}`, { method: "PUT", body: fields });
@@ -1400,6 +1442,7 @@ function initTheme() {
 async function init() {
   initTheme();
   translateStatic();
+  updateMediaInputAvailability();
   installBindings();
   await Promise.all([loadBooks(), loadDownloadInfo()]);
   try {
