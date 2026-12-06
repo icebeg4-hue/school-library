@@ -388,7 +388,7 @@ app.post("/api/blob-upload", asyncRoute(async (req, res) => {
       ));
       return {
         allowedContentTypes,
-        maximumSizeInBytes: 20 * 1024 * 1024,
+        maximumSizeInBytes: clientPayload === "cover" ? 10 * 1024 * 1024 : 20 * 1024 * 1024,
         addRandomSuffix: true,
         tokenPayload: JSON.stringify({ type: clientPayload }),
       };
@@ -877,6 +877,9 @@ app.get("/api/read/:bookId/page/:n", requireStudent, asyncRoute(async (req, res)
 app.use("/api", (req, res) => res.status(404).json({ error: "API route not found" }));
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
+  if (error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE") {
+    return res.status(413).json({ error: "Fayl hajmi chegaradan oshib ketdi. Muqova 10 MB, audio 20 MB, PDF 50 MB dan katta bo‘lmasin." });
+  }
   if (error.code === "DATABASE_NOT_CONFIGURED") {
     return res.status(503).json({
       error: "Database is not connected",

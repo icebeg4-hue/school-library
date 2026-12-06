@@ -486,6 +486,11 @@ async function loadDownloadInfo() {
   try {
     state.downloadInfo = await api("/api/app/availability");
     state.mediaStorage = state.downloadInfo.mediaStorage || "local";
+    const vercelPdfUnavailable = state.mediaStorage === "vercel-blob";
+    $$('input[name="pdf"]').forEach((input) => {
+      input.disabled = vercelPdfUnavailable;
+      if (vercelPdfUnavailable) input.closest(".field")?.setAttribute("title", "Virtual PDF Vercel’da o‘chirilgan. PDF uchun persistent server kerak.");
+    });
     $$("[data-download-meta]").forEach((node) => {
       node.textContent = state.downloadInfo.available
         ? t("downloadSize", { version: state.downloadInfo.version, size: formatBytes(state.downloadInfo.size) })
@@ -501,6 +506,10 @@ function formatBytes(bytes) {
 }
 async function uploadMedia(file, type) {
   if (!window.schoolLibraryBlobUpload?.upload) throw new Error("Cloud upload is not ready. Refresh and try again.");
+  const maximumBytes = type === "cover" ? 10 * 1024 * 1024 : 20 * 1024 * 1024;
+  if (file.size > maximumBytes) {
+    throw new Error(type === "cover" ? "Muqova hajmi 10 MB dan kichik bo‘lishi kerak." : "Audio fayl hajmi 20 MB dan kichik bo‘lishi kerak.");
+  }
   const authorization = await api("/api/blob-upload-token", { method: "POST", json: { type } });
   return window.schoolLibraryBlobUpload.upload(`${type}/${file.name}`, file, {
     access: "public",
@@ -1189,6 +1198,9 @@ async function addBook(event) {
   const cover = $("input[name=cover]", form).files[0];
   const audio = $("input[name=audio]", form).files[0];
   const pdf = $("input[name=pdf]", form)?.files[0];
+  if (cover?.size > 10 * 1024 * 1024) { toast("Muqova hajmi 10 MB dan kichik bo‘lishi kerak.", true); return; }
+  if (audio?.size > 20 * 1024 * 1024) { toast("Audio fayl hajmi 20 MB dan kichik bo‘lishi kerak.", true); return; }
+  if (pdf?.size > 50 * 1024 * 1024) { toast("PDF fayl hajmi 50 MB dan kichik bo‘lishi kerak.", true); return; }
   const button = $("button[type=submit]", form);
   button.disabled = true;
   const uploaded = [];
@@ -1237,6 +1249,9 @@ async function editBook(event) {
   const cover = form.elements.cover.files[0];
   const audio = form.elements.audio.files[0];
   const pdf = form.elements.pdf?.files[0];
+  if (cover?.size > 10 * 1024 * 1024) { $(".form-error", form).textContent = "Muqova hajmi 10 MB dan kichik bo‘lishi kerak."; return; }
+  if (audio?.size > 20 * 1024 * 1024) { $(".form-error", form).textContent = "Audio fayl hajmi 20 MB dan kichik bo‘lishi kerak."; return; }
+  if (pdf?.size > 50 * 1024 * 1024) { $(".form-error", form).textContent = "PDF fayl hajmi 50 MB dan kichik bo‘lishi kerak."; return; }
   const submit = $("button[type=submit]", form);
   submit.disabled = true;
   $(".form-error", form).textContent = "";
