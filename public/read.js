@@ -3,8 +3,12 @@ const API_BASE_URL = window.Capacitor?.isNativePlatform?.()
   ? String(window.SCHOOL_LIBRARY_API_BASE_URL || "").replace(/\/+$/, "")
   : "";
 const bookId = decodeURIComponent(location.pathname.split("/").filter(Boolean)[1] || "");
-const state = { token: "", totalPages: 0, lastPage: 1, progress: 0, endAt: 0, currentPage: 1, mode: "vertical", zoom: 100 };
+const state = {
+  token: "", totalPages: 0, lastPage: 1, progress: 0, endAt: 0, currentPage: 1,
+  mode: "vertical", zoom: 100, textPages: null,
+};
 let progressTimer;
+let pageObserver;
 
 function toast(message) {
   const node = $("#readerToast");
@@ -21,32 +25,63 @@ async function api(path, options = {}) {
 function fileUrl(page) {
   return `${API_BASE_URL}/api/read/${encodeURIComponent(bookId)}/page/${page}?token=${encodeURIComponent(state.token)}`;
 }
+function setZoom(value) {
+  state.zoom = value;
+  document.documentElement.style.setProperty("--reader-zoom", String(value));
+  document.documentElement.style.setProperty("--reader-font-size", `${18 * value / 100}px`);
+}
 function renderPages() {
   const host = $("#readerPages");
   host.replaceChildren();
-  const count = Math.min(state.totalPages, 240);
+  const count = state.totalPages;
   for (let page = 1; page <= count; page += 1) {
-    const image = document.createElement("img");
-    image.className = "reader-page";
-    image.loading = page <= state.lastPage + 2 ? "eager" : "lazy";
-    image.decoding = "async";
-    image.draggable = false;
-    if (page <= state.lastPage + 2) image.src = fileUrl(page);
-    else image.dataset.src = fileUrl(page);
-    image.dataset.page = String(page);
-    host.append(image);
+    if (state.textPages) {
+      const entry = document.createElement("article");
+      entry.className = "reader-entry reader-text-page";
+      entry.dataset.page = String(page);
+      const text = state.textPages[page - 1];
+      if (text) {
+        const paragraph = document.createElement("p");
+        paragraph.textContent = text;
+        entry.append(paragraph);
+      } else {
+        const image = document.createElement("img");
+        image.className = "reader-page";
+        image.loading = "lazy";
+        image.decoding = "async";
+        image.draggable = false;
+        image.dataset.src = fileUrl(page);
+        image.dataset.page = String(page);
+        entry.append(image);
+      }
+      const pageNumber = document.createElement("span");
+      pageNumber.className = "reader-page-number";
+      pageNumber.textContent = String(page);
+      entry.append(pageNumber);
+      host.append(entry);
+    } else {
+      const image = document.createElement("img");
+      image.className = "reader-entry reader-page";
+      image.loading = page <= state.lastPage + 2 ? "eager" : "lazy";
+      image.decoding = "async";
+      image.draggable = false;
+      if (page <= state.lastPage + 2) image.src = fileUrl(page);
+      else image.dataset.src = fileUrl(page);
+      image.dataset.page = String(page);
+      host.append(image);
+    }
   }
-  host.className = `reader-pages ${state.mode}`;
-  document.documentElement.style.setProperty("--reader-zoom", String(state.zoom));
+  host.className = `reader-pages ${state.mode}${state.textPages ? " text" : ""}`;
+  setZoom(state.zoom);
   if (state.mode === "vertical") host.parentElement.scrollTop = 0;
   window.setTimeout(() => jumpToPage(state.lastPage), 50);
 }
 function jumpToPage(page) {
-  const image = $(`.reader-page[data-page="${page}"]`);
-  if (!image) return;
+  const entry = $(`.reader-entry[data-page="${page}"]`);
+  if (!entry) return;
   state.currentPage = page;
-  if (state.mode === "horizontal") image.scrollIntoView({ behavior: "smooth", inline: "center" });
-  else image.scrollIntoView({ behavior: "auto", block: "start" });
+  if (state.mode === "horizontal") entry.scrollIntoView({ behavior: "smooth", inline: "center" });
+  else entry.scrollIntoView({ behavior: "auto", block: "start" });
   updateProgress();
 }
 function updateProgress() {
@@ -66,18 +101,21 @@ function updateProgress() {
 }
 function observePages() {
   const host = $("#readerPages");
-  const observer = new IntersectionObserver((entries) => {
+  pageObserver?.disconnect();
+  pageObserver = new IntersectionObserver((entries) => {
     entries.forEach((entry) => {
       if (!entry.isIntersecting) return;
-      const image = entry.target;
-      if (!image.src && image.dataset.src) image.src = image.dataset.src;
-      state.currentPage = Number(image.dataset.page) || 1;
+      const node = entry.target;
+      const image = node.matches("img") ? node : $(".reader-page", node);
+      if (image && !image.src && image.dataset.src) image.src = image.dataset.src;
+      state.currentPage = Number(node.dataset.page) || 1;
       updateProgress();
     });
   }, { root: $("#readerMain"), threshold: 0.55 });
-  $$(".reader-page", host).forEach((image) => observer.observe(image));
-  host.addEventListener("scroll", () => {
-    const children = [...host.querySelectorAll(".reader-page")];
+  host.querySelectorAll(".reader-entry").forEach((entry) => pageObserver.observe(entry));
+  host.onscroll = () => {
+    if (state.mode !== "horizontal") return;
+    const children = [...host.querySelectorAll(".reader-entry")];
     const center = host.scrollLeft + host.clientWidth / 2;
     let nearest = children[0];
     let distance = Infinity;
@@ -90,7 +128,7 @@ function observePages() {
       state.currentPage = Number(nearest.dataset.page) || 1;
       updateProgress();
     }
-  });
+  };
 }
 async function init() {
   try {
@@ -102,6 +140,13 @@ async function init() {
     state.endAt = result.endAt;
     $("#readerTitle").textContent = result.title || "Kitob";
     $("#readerWatermark").textContent = `${result.readerName || "O‘quvchi"} · **${result.readerPhoneLastTwo || "00"}`;
+    if (result.textAvailable) {
+      const text = await api(`/api/read/${encodeURIComponent(bookId)}/text?token=${encodeURIComponent(state.token)}`);
+      if (!Array.isArray(text.pages) || text.pages.length !== state.totalPages) {
+        throw new Error("Kitob matnini o‘qib bo‘lmadi.");
+      }
+      state.textPages = text.pages.map((page) => typeof page === "string" ? page : "");
+    }
     $("#readerLoading").remove();
     renderPages();
     observePages();
@@ -115,8 +160,7 @@ $("#readerSettingsClose").addEventListener("click", () => { $("#readerSettings")
 $("#readerMode").addEventListener("change", (event) => { state.mode = event.target.value; renderPages(); observePages(); });
 $("#readerTheme").addEventListener("change", (event) => { document.body.dataset.theme = event.target.value === "light" ? "" : event.target.value; });
 $("#readerZoom").addEventListener("input", (event) => {
-  state.zoom = Number(event.target.value);
-  document.documentElement.style.setProperty("--reader-zoom", String(state.zoom));
+  setZoom(Number(event.target.value));
 });
 $("#readerBrightness").addEventListener("input", (event) => {
   const value = Number(event.target.value);
@@ -125,9 +169,8 @@ $("#readerBrightness").addEventListener("input", (event) => {
 $("#readerPrevious").addEventListener("click", () => jumpToPage(Math.max(1, state.currentPage - 1)));
 $("#readerNext").addEventListener("click", () => jumpToPage(Math.min(state.totalPages, state.currentPage + 1)));
 $("#readerZoomOut").addEventListener("click", () => {
-  state.zoom = Math.max(70, state.zoom - 10);
+  setZoom(Math.max(70, state.zoom - 10));
   $("#readerZoom").value = String(state.zoom);
-  document.documentElement.style.setProperty("--reader-zoom", String(state.zoom));
 });
 $("#readerModeVertical").addEventListener("click", () => {
   const nextMode = state.mode === "vertical" ? "horizontal" : "vertical";

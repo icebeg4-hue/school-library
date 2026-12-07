@@ -32,6 +32,7 @@ const schema = `
     cover_url TEXT,
     audio_url TEXT,
     pdf_url TEXT,
+    text_url TEXT,
     page_count INTEGER NOT NULL DEFAULT 0,
     description TEXT NOT NULL DEFAULT '',
     marathon BOOLEAN NOT NULL DEFAULT FALSE,
@@ -157,6 +158,7 @@ const schema = `
   ALTER TABLE books ADD COLUMN IF NOT EXISTS marathon BOOLEAN NOT NULL DEFAULT FALSE;
   ALTER TABLE books ADD COLUMN IF NOT EXISTS reading_days INTEGER NOT NULL DEFAULT 30;
   ALTER TABLE books ADD COLUMN IF NOT EXISTS pdf_url TEXT;
+  ALTER TABLE books ADD COLUMN IF NOT EXISTS text_url TEXT;
   ALTER TABLE books ADD COLUMN IF NOT EXISTS page_count INTEGER NOT NULL DEFAULT 0;
   DO $$ BEGIN
     IF NOT EXISTS (
@@ -208,7 +210,7 @@ function toBook(row) {
     copies: Number(row.copies), available: Number(row.available),
     coverUrl: row.cover_url, audioUrl: row.audio_url, added: Number(row.added),
     description: row.description || "", marathon: Boolean(row.marathon), readingDays: Number(row.reading_days || 30),
-    pdfUrl: row.pdf_url || null, pageCount: Number(row.page_count || 0),
+    pdfUrl: row.pdf_url || null, textUrl: row.text_url || null, pageCount: Number(row.page_count || 0),
   };
 }
 function toOrder(row) {
@@ -311,17 +313,17 @@ const store = {
   createBook: async (book) => {
     await query("INSERT INTO genres (name, created_at) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING", [book.category, Date.now()]);
     await query(`
-      INSERT INTO books (id, title, author, category, copies, available, cover_url, audio_url, pdf_url, page_count, description, marathon, reading_days, added)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-    `, [book.id, book.title, book.author, book.category, book.copies, book.available, book.coverUrl, book.audioUrl, book.pdfUrl || null, book.pageCount || 0, book.description || "", book.marathon ? true : false, book.readingDays || 30, book.added]);
+      INSERT INTO books (id, title, author, category, copies, available, cover_url, audio_url, pdf_url, text_url, page_count, description, marathon, reading_days, added)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+    `, [book.id, book.title, book.author, book.category, book.copies, book.available, book.coverUrl, book.audioUrl, book.pdfUrl || null, book.textUrl || null, book.pageCount || 0, book.description || "", book.marathon ? true : false, book.readingDays || 30, book.added]);
     return store.getBook(book.id);
   },
   updateBook: async (book) => {
     await query("INSERT INTO genres (name, created_at) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING", [book.category, Date.now()]);
     await query(`
       UPDATE books SET title=$1, author=$2, category=$3, copies=$4, available=$5,
-        cover_url=$6, audio_url=$7, pdf_url=$8, page_count=$9, description=$10, marathon=$11, reading_days=$12 WHERE id=$13
-    `, [book.title, book.author, book.category, book.copies, book.available, book.coverUrl, book.audioUrl, book.pdfUrl || null, book.pageCount || 0, book.description || "", book.marathon ? true : false, book.readingDays || 30, book.id]);
+        cover_url=$6, audio_url=$7, pdf_url=$8, text_url=$9, page_count=$10, description=$11, marathon=$12, reading_days=$13 WHERE id=$14
+    `, [book.title, book.author, book.category, book.copies, book.available, book.coverUrl, book.audioUrl, book.pdfUrl || null, book.textUrl || null, book.pageCount || 0, book.description || "", book.marathon ? true : false, book.readingDays || 30, book.id]);
     return store.getBook(book.id);
   },
   deleteBook: (id) => transaction(async (client) => {

@@ -46,3 +46,15 @@ test("stops scheduling pages and rejects when processing fails", async () => {
   );
   assert.ok(startedPages < document.length);
 });
+
+test("processes only pages that need image fallback", async () => {
+  const processed = [];
+  const document = {
+    length: 5,
+    async getPage(pageNumber) { return pageNumber; },
+  };
+  await processPdfPages(document, async (pageNumber, page) => {
+    processed.push([pageNumber, page]);
+  }, [2, 5]);
+  assert.deepEqual(processed.sort((a, b) => a[0] - b[0]), [[2, 2], [5, 5]]);
+});

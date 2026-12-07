@@ -178,9 +178,10 @@
           <datalist id="genreSuggestions"></datalist>
           <div class="form-columns"><label class="field"><span>PDF o‘qish oynasi (kun)</span><input name="readingDays" type="number" min="1" max="365" value="30" required></label></div>
           <label class="field"><span>Tavsif</span><textarea name="description" placeholder=" " maxlength="2000" rows="4"></textarea></label>
-          <div class="form-columns"><label class="check-field"><input name="marathon" type="checkbox"><span>Marathon kitobi</span></label><label class="field"><span>Virtual PDF</span><input name="pdf" type="file" accept="application/pdf"></label></div>
+          <div class="form-columns"><label class="check-field"><input name="marathon" type="checkbox"><span>Marathon kitobi</span></label><label class="field"><span>Virtual PDF (100 MB gacha)</span><input name="pdf" type="file" accept="application/pdf"></label></div>
           <div class="form-columns"><label class="field"><span>Muqova (ixtiyoriy)</span><input name="cover" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label><label class="field"><span>Audio fayl — MP3, M4A, WAV, OGG, WEBM (ixtiyoriy)</span><input name="audio" type="file" accept="audio/mpeg,audio/mp4,audio/x-m4a,audio/wav,audio/x-wav,audio/ogg,audio/webm"></label></div>
           <p class="media-storage-notice hide" data-media-storage-notice role="status"></p>
+          <p class="media-storage-notice hide" data-book-upload-status role="status" aria-live="polite"></p>
           <button class="button button-dark" type="submit">Kitob qo'shish</button>
         </form>
         <div class="table-scroll"><table><thead><tr><th>Kitob</th><th>Muallif</th><th>Kategoriya</th><th>Nusxalar</th><th>Media</th><th></th></tr></thead><tbody id="catalogRows"></tbody></table></div>
@@ -267,8 +268,9 @@
         <label class="field"><span>PDF o‘qish oynasi (kun)</span><input name="readingDays" type="number" min="1" max="365" required></label>
         <label class="field"><span>Yangi muqova (ixtiyoriy)</span><input name="cover" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label>
         <label class="field"><span>Yangi audio — MP3, M4A, WAV, OGG, WEBM (ixtiyoriy)</span><input name="audio" type="file" accept="audio/mpeg,audio/mp4,audio/x-m4a,audio/wav,audio/x-wav,audio/ogg,audio/webm"></label>
-        <label class="field"><span>Yangi virtual PDF (ixtiyoriy)</span><input name="pdf" type="file" accept="application/pdf"></label>
+        <label class="field"><span>Yangi virtual PDF (100 MB gacha, ixtiyoriy)</span><input name="pdf" type="file" accept="application/pdf"></label>
         <p class="media-storage-notice hide" data-media-storage-notice role="status"></p>
+        <p class="media-storage-notice hide" data-book-upload-status role="status" aria-live="polite"></p>
         <p class="form-error" aria-live="polite"></p><button class="button button-dark button-wide" type="submit">Saqlash</button>
       </form>
     </section>

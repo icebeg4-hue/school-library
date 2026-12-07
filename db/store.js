@@ -105,6 +105,7 @@ db.exec(`
     cover_url TEXT,
     audio_url TEXT,
     pdf_url TEXT,
+    text_url TEXT,
     page_count INTEGER NOT NULL DEFAULT 0,
     description TEXT NOT NULL DEFAULT '',
     marathon INTEGER NOT NULL DEFAULT 0 CHECK (marathon IN (0, 1)),
@@ -234,6 +235,7 @@ for (const [column, definition] of [
   ["marathon", "INTEGER NOT NULL DEFAULT 0 CHECK (marathon IN (0, 1))"],
   ["reading_days", "INTEGER NOT NULL DEFAULT 30 CHECK (reading_days BETWEEN 1 AND 365)"],
   ["pdf_url", "TEXT"],
+  ["text_url", "TEXT"],
   ["page_count", "INTEGER NOT NULL DEFAULT 0"],
 ]) {
   if (!bookColumns.includes(column)) db.exec(`ALTER TABLE books ADD COLUMN ${column} ${definition}`);
@@ -322,7 +324,7 @@ function toBook(row) {
     id: row.id, title: row.title, author: row.author, category: row.category,
     copies: row.copies, available: row.available, coverUrl: row.cover_url, audioUrl: row.audio_url, added: row.added,
     description: row.description || "", marathon: Boolean(row.marathon), readingDays: Number(row.reading_days || 30),
-    pdfUrl: row.pdf_url || null, pageCount: Number(row.page_count || 0),
+    pdfUrl: row.pdf_url || null, textUrl: row.text_url || null, pageCount: Number(row.page_count || 0),
   };
 }
 function toOrder(row) {
@@ -398,9 +400,9 @@ const store = {
   createBook: (book) => {
     db.prepare("INSERT OR IGNORE INTO genres (name, created_at) VALUES (?, ?)").run(book.category, Date.now());
     db.prepare(`
-      INSERT INTO books (id, title, author, category, copies, available, cover_url, audio_url, pdf_url, page_count, description, marathon, reading_days, added)
-      VALUES (@id, @title, @author, @category, @copies, @available, @cover_url, @audio_url, @pdf_url, @page_count, @description, @marathon, @reading_days, @added)
-    `).run({ ...book, cover_url: book.coverUrl, audio_url: book.audioUrl, pdf_url: book.pdfUrl || null, page_count: book.pageCount || 0, description: book.description || "", marathon: book.marathon ? 1 : 0, reading_days: book.readingDays || 30 });
+      INSERT INTO books (id, title, author, category, copies, available, cover_url, audio_url, pdf_url, text_url, page_count, description, marathon, reading_days, added)
+      VALUES (@id, @title, @author, @category, @copies, @available, @cover_url, @audio_url, @pdf_url, @text_url, @page_count, @description, @marathon, @reading_days, @added)
+    `).run({ ...book, cover_url: book.coverUrl, audio_url: book.audioUrl, pdf_url: book.pdfUrl || null, text_url: book.textUrl || null, page_count: book.pageCount || 0, description: book.description || "", marathon: book.marathon ? 1 : 0, reading_days: book.readingDays || 30 });
     return store.getBook(book.id);
   },
   updateBook: (book) => {
@@ -408,8 +410,8 @@ const store = {
     db.prepare(`
       UPDATE books SET title=@title, author=@author, category=@category, copies=@copies,
         available=@available, cover_url=@cover_url, audio_url=@audio_url,
-        pdf_url=@pdf_url, page_count=@page_count, description=@description, marathon=@marathon, reading_days=@reading_days WHERE id=@id
-    `).run({ ...book, cover_url: book.coverUrl, audio_url: book.audioUrl, pdf_url: book.pdfUrl || null, page_count: book.pageCount || 0, description: book.description || "", marathon: book.marathon ? 1 : 0, reading_days: book.readingDays || 30 });
+        pdf_url=@pdf_url, text_url=@text_url, page_count=@page_count, description=@description, marathon=@marathon, reading_days=@reading_days WHERE id=@id
+    `).run({ ...book, cover_url: book.coverUrl, audio_url: book.audioUrl, pdf_url: book.pdfUrl || null, text_url: book.textUrl || null, page_count: book.pageCount || 0, description: book.description || "", marathon: book.marathon ? 1 : 0, reading_days: book.readingDays || 30 });
     return store.getBook(book.id);
   },
   deleteBook: (id) => db.transaction(() => {

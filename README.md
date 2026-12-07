@@ -51,9 +51,10 @@ npm run backup -- data/backups/library-copy.sqlite
 Back up the `uploads/` directory alongside the SQLite database. In production,
 set `DATA_DIR`, `DB_FILE`, and `UPLOAD_DIR` to persistent storage paths. Avoid
 copying a live SQLite file with ordinary file-copy tools; use the backup
-command. Back up `private/pdfs/` and `private/pdf-pages/` alongside it. PDF
-downloads are not public: uploaded originals stay private and the reader is
-served only as protected JPEG page images. On Vercel, use
+command. Back up `private/pdfs/`, `private/pdf-pages/`, and `private/pdf-text/`
+alongside it. Uploaded PDFs, extracted text, and fallback page images stay
+private; the reader serves them only to a student with an active reading
+window. On Vercel, use
 Neon's database backup/export tools for PostgreSQL and the Vercel Blob store
 for media.
 
@@ -103,8 +104,11 @@ available for development.
    variable prefix to `PRIVATE_BLOB`, and enable its read-write token. The app
    uses `PRIVATE_BLOB_STORE_ID` and `PRIVATE_BLOB_READ_WRITE_TOKEN` for this
    store. Keep the existing public store connected for covers and audio.
-   Uploaded PDFs and rendered pages stay private; the API serves each page only
-   to a student with an active reading window.
+   PDFs up to 100 MB are uploaded directly to the private store. The server
+   extracts selectable text into a private sidecar for the continuous text
+   reader; pages without extractable text use the protected image reader.
+   Scanned pages are not OCR-processed. The API serves book text and page
+   images only to a student with an active reading window.
 5. Add `ADMIN_USER` and a unique `ADMIN_PASS` (at least 12 characters) under
    Project Settings → Environment Variables. Do not put either secret in
    source control. Use only free-tier resources unless you explicitly choose
@@ -117,8 +121,10 @@ Vercel's static frontend and API share one origin, so the default API base
 setting works without a domain or CORS override. Keep student data in the
 connected database, not in the repository.
 
-On Vercel, PDFs and rendered reader pages are stored in the separate private
-Blob store. A private store connection is required to enable PDF uploads.
+On Vercel, PDFs, extracted text, and fallback reader pages are stored in the
+separate private Blob store. The server function is configured for up to 300
+seconds to process large PDFs. A private store connection is required to
+enable PDF uploads.
 
 ## PWA install and offline behavior
 

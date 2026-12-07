@@ -13,6 +13,7 @@ const { del: deleteBlob, get: getBlob, put: putBlob } = require("@vercel/blob");
 const { handleUpload } = require("@vercel/blob/client");
 const { Readable } = require("stream");
 const processPdfPages = require("./lib/process-pdf-pages");
+const extractPdfText = require("./lib/extract-pdf-text");
 const store = require("./db/store");
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -27,6 +28,8 @@ const USE_PRIVATE_PDF_STORAGE = Boolean(PRIVATE_BLOB_TOKEN && PRIVATE_BLOB_STORE
 const UPLOAD_DIR = process.env.UPLOAD_DIR || (IS_VERCEL ? "/tmp/uploads" : path.join(__dirname, "uploads"));
 const PDF_DIR = process.env.PDF_DIR || (IS_VERCEL ? "/tmp/private/pdfs" : path.join(__dirname, "private", "pdfs"));
 const PDF_PAGE_DIR = process.env.PDF_PAGE_DIR || (IS_VERCEL ? "/tmp/private/pdf-pages" : path.join(__dirname, "private", "pdf-pages"));
+const PDF_TEXT_DIR = process.env.PDF_TEXT_DIR || (IS_VERCEL ? "/tmp/private/pdf-text" : path.join(__dirname, "private", "pdf-text"));
+const MAX_PDF_SIZE = 100 * 1024 * 1024;
 const SCRYPT = promisify(crypto.scrypt);
 const SHORT_SESSION_TTL = 8 * 60 * 60 * 1000;
 const LONG_SESSION_TTL = 30 * 24 * 60 * 60 * 1000;
@@ -43,6 +46,7 @@ if (!IS_VERCEL) {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
   fs.mkdirSync(PDF_DIR, { recursive: true });
   fs.mkdirSync(PDF_PAGE_DIR, { recursive: true });
+  fs.mkdirSync(PDF_TEXT_DIR, { recursive: true });
 }
 const uid = () => crypto.randomBytes(12).toString("hex");
 const hashSessionToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
@@ -61,7 +65,7 @@ const upload = multer({
     destination: UPLOAD_DIR,
     filename: (req, file, callback) => callback(null, `${uid()}${mediaTypes[file.mimetype]}`),
   }),
-  limits: { fileSize: 50 * 1024 * 1024, files: 3, fields: 12, fieldSize: 2048 },
+  limits: { fileSize: MAX_PDF_SIZE, files: 3, fields: 12, fieldSize: 2048 },
   fileFilter: (req, file, callback) => {
     const validField = file.fieldname === "cover"
       ? file.mimetype.startsWith("image/")
@@ -228,13 +232,18 @@ async function storeUploadedFile(file, type) {
 }
 async function storePrivatePdf(file, bookId) {
   if (!file) return null;
+  let pdfUrl;
+  let pdfBuffer;
+  let localPdfPath;
+  let textUrl = null;
+  const uploadedPages = [];
   if (IS_VERCEL) {
     if (!USE_PRIVATE_PDF_STORAGE) {
       const error = new Error("Private PDF Blob ulanmagan. Vercel’da PDF uchun alohida Private Blob ulash kerak.");
       error.status = 503;
       throw error;
     }
-    const pdfUrl = typeof file === "string" ? file : null;
+    pdfUrl = typeof file === "string" ? file : null;
     if (!pdfUrl || !isPrivateBlobUrl(pdfUrl)) {
       const error = new Error("PDF Private Blob manzili noto‘g‘ri");
       error.status = 400;
@@ -246,73 +255,111 @@ async function storePrivatePdf(file, bookId) {
       error.status = 400;
       throw error;
     }
-    const pdfBuffer = Buffer.from(await new Response(source.stream).arrayBuffer());
-    const { pdf } = await import("pdf-to-img");
-    const document = await pdf(pdfBuffer, { format: "jpg", scale: 1.25 });
-    const uploadedPages = [];
-    try {
-      const pageCount = document.length;
-      if (!pageCount || pageCount > 500) {
-        const error = new Error("PDF 1 dan 500 betgacha bo‘lishi kerak.");
-        error.status = 400;
-        throw error;
-      }
-      await processPdfPages(document, async (pageNumber, image) => {
-        const pagePath = privatePdfPagePath(bookId, pageNumber, pdfUrl);
-        await putBlob(pagePath, image, {
+    pdfBuffer = Buffer.from(await new Response(source.stream).arrayBuffer());
+  } else {
+    pdfBuffer = fs.readFileSync(file.path);
+    const version = crypto.createHash("sha256").update(pdfBuffer).digest("hex").slice(0, 16);
+    localPdfPath = path.join(PDF_DIR, `${bookId}-${version}.pdf`);
+    fs.writeFileSync(localPdfPath, pdfBuffer);
+    pdfUrl = localPdfPath;
+  }
+
+  try {
+    const extracted = await extractPdfText(pdfBuffer);
+    const { pageCount, pages } = extracted;
+    const pagesWithoutText = pages
+      .map((text, index) => text ? null : index + 1)
+      .filter((pageNumber) => pageNumber !== null);
+    if (pages.some(Boolean)) {
+      const textContent = JSON.stringify({ pages });
+      if (IS_VERCEL) {
+        const version = crypto.createHash("sha256").update(String(pdfUrl)).digest("hex").slice(0, 16);
+        const textBlob = await putBlob(`books/pdf-text/${bookId}/${version}.json`, textContent, {
           access: "private", token: PRIVATE_BLOB_TOKEN, storeId: PRIVATE_BLOB_STORE_ID,
-          contentType: "image/jpeg", allowOverwrite: true,
+          contentType: "application/json; charset=utf-8", allowOverwrite: true,
         });
-        uploadedPages.push(pagePath);
-      });
-      return { pdfUrl, pageCount };
-    } catch (error) {
+        textUrl = textBlob.url;
+      } else {
+        textUrl = localPdfTextPath(bookId, pdfUrl);
+        fs.mkdirSync(path.dirname(textUrl), { recursive: true });
+        fs.writeFileSync(textUrl, textContent, "utf8");
+      }
+    }
+
+    if (pagesWithoutText.length) {
+      const { pdf } = await import("pdf-to-img");
+      const document = await pdf(IS_VERCEL ? pdfBuffer : localPdfPath, { format: "jpg", scale: 1.25 });
+      try {
+        if (document.length !== pageCount) throw new Error("PDF sahifalari soni mos kelmadi");
+        await processPdfPages(document, async (pageNumber, image) => {
+          if (IS_VERCEL) {
+            const pagePath = privatePdfPagePath(bookId, pageNumber, pdfUrl);
+            await putBlob(pagePath, image, {
+              access: "private", token: PRIVATE_BLOB_TOKEN, storeId: PRIVATE_BLOB_STORE_ID,
+              contentType: "image/jpeg", allowOverwrite: true,
+            });
+            uploadedPages.push(pagePath);
+          } else {
+            const pageDir = localPdfPageDir(bookId, pdfUrl);
+            fs.mkdirSync(pageDir, { recursive: true });
+            fs.writeFileSync(path.join(pageDir, `${pageNumber}.jpg`), image);
+          }
+        }, pagesWithoutText);
+      } finally {
+        await document.destroy();
+      }
+    }
+    return { pdfUrl, pageCount, textUrl };
+  } catch (error) {
+    if (IS_VERCEL) {
       for (const pagePath of uploadedPages) {
         try { await deleteBlob(pagePath, { token: PRIVATE_BLOB_TOKEN, storeId: PRIVATE_BLOB_STORE_ID }); } catch {}
       }
+      if (textUrl) {
+        try { await removeFile(textUrl); } catch {}
+      }
       try { await removeFile(pdfUrl); } catch {}
-      throw error;
-    } finally {
-      await document.destroy();
+    } else {
+      fs.rmSync(localPdfPath, { force: true });
+      fs.rmSync(localPdfPageDir(bookId, pdfUrl), { recursive: true, force: true });
+      if (textUrl) fs.rmSync(textUrl, { force: true });
     }
-  }
-  const pdfPath = path.join(PDF_DIR, `${bookId}.pdf`);
-  fs.copyFileSync(file.path, pdfPath);
-  const pageDir = path.join(PDF_PAGE_DIR, bookId);
-  fs.rmSync(pageDir, { recursive: true, force: true });
-  fs.mkdirSync(pageDir, { recursive: true });
-  const { pdf } = await import("pdf-to-img");
-  const document = await pdf(pdfPath, { format: "jpg", scale: 1.25 });
-  let pageCount = 0;
-  try {
-    pageCount = document.length;
-    await processPdfPages(document, async (pageNumber, image) => {
-      fs.writeFileSync(path.join(pageDir, `${pageNumber}.jpg`), image);
-    });
-  } catch (error) {
-    fs.rmSync(pageDir, { recursive: true, force: true });
-    fs.rmSync(pdfPath, { force: true });
     throw error;
-  } finally {
-    await document.destroy();
   }
-  return { pdfUrl: pdfPath, pageCount };
 }
 function privatePdfPagePath(bookId, pageNumber, pdfUrl) {
-  const version = crypto.createHash("sha256").update(String(pdfUrl)).digest("hex").slice(0, 16);
+  const version = privatePdfVersion(pdfUrl);
   return `books/pdf-pages/${bookId}/${version}/${pageNumber}.jpg`;
+}
+function privatePdfVersion(pdfUrl) {
+  return crypto.createHash("sha256").update(String(pdfUrl)).digest("hex").slice(0, 16);
+}
+function localPdfPageDir(bookId, pdfUrl) {
+  return path.join(PDF_PAGE_DIR, bookId, privatePdfVersion(pdfUrl));
+}
+function localPdfTextPath(bookId, pdfUrl) {
+  return path.join(PDF_TEXT_DIR, bookId, `${privatePdfVersion(pdfUrl)}.json`);
 }
 async function removePrivatePdf(book) {
   if (!book?.pdfUrl) return;
   if (IS_VERCEL && USE_PRIVATE_PDF_STORAGE) {
     try { await removeFile(book.pdfUrl); } catch {}
+    if (book.textUrl) {
+      try { await removeFile(book.textUrl); } catch {}
+    }
     for (let page = 1; page <= (book.pageCount || 0); page += 1) {
       try { await deleteBlob(privatePdfPagePath(book.id, page, book.pdfUrl), { token: PRIVATE_BLOB_TOKEN, storeId: PRIVATE_BLOB_STORE_ID }); } catch {}
     }
     return;
   }
   try { fs.rmSync(book.pdfUrl, { force: true }); } catch {}
-  try { fs.rmSync(path.join(PDF_PAGE_DIR, book.id), { recursive: true, force: true }); } catch {}
+  try { fs.rmSync(localPdfPageDir(book.id, book.pdfUrl), { recursive: true, force: true }); } catch {}
+  for (let page = 1; page <= (book.pageCount || 0); page += 1) {
+    try { fs.rmSync(path.join(PDF_PAGE_DIR, book.id, `${page}.jpg`), { force: true }); } catch {}
+  }
+  if (book.textUrl) {
+    try { fs.rmSync(book.textUrl, { force: true }); } catch {}
+  }
 }
 function isPublicBlobUrl(value) {
   try { return new URL(value).hostname.endsWith(".public.blob.vercel-storage.com"); }
@@ -467,7 +514,7 @@ app.post("/api/blob-upload", asyncRoute(async (req, res) => {
       ));
       return {
         allowedContentTypes,
-        maximumSizeInBytes: clientPayload === "cover" ? 10 * 1024 * 1024 : clientPayload === "audio" ? 20 * 1024 * 1024 : 50 * 1024 * 1024,
+        maximumSizeInBytes: clientPayload === "cover" ? 10 * 1024 * 1024 : clientPayload === "audio" ? 20 * 1024 * 1024 : MAX_PDF_SIZE,
         addRandomSuffix: true,
         tokenPayload: JSON.stringify({ type: clientPayload }),
       };
@@ -804,19 +851,22 @@ app.post("/api/books", requireAdmin, bookUpload, asyncRoute(async (req, res) => 
     coverUrl = files.cover ? await storeUploadedFile(files.cover[0], "cover") : (IS_VERCEL ? req.body?.coverUrl || null : null);
     audioUrl = files.audio ? await storeUploadedFile(files.audio[0], "audio") : (IS_VERCEL ? req.body?.audioUrl || null : null);
     let pdfUrl = null;
+    let textUrl = null;
     let pageCount = 0;
     if (files.pdf?.[0] || req.body?.pdfUrl) {
       const pdf = await storePrivatePdf(IS_VERCEL ? req.body.pdfUrl : files.pdf[0], bookId);
       storedPdf = pdf;
       pdfUrl = pdf?.pdfUrl || null;
+      textUrl = pdf?.textUrl || null;
       pageCount = pdf?.pageCount || 0;
     }
     const book = {
       id: bookId, title, author, category, copies, available: copies, added: Date.now(), coverUrl, audioUrl,
-      description, marathon, readingDays,
+      description, marathon, readingDays, textUrl,
       pdfUrl, pageCount,
     };
-    res.status(201).json(await store.createBook(book));
+    const created = await store.createBook(book);
+    res.status(201).json({ ...publicBook(created), textAvailable: Boolean(created.textUrl) });
   } catch (error) {
     await removeUploadedFiles(files);
     if (IS_VERCEL) {
@@ -863,18 +913,20 @@ app.put("/api/books/:id", requireAdmin, bookUpload, asyncRoute(async (req, res) 
     coverUrl = files.cover ? await storeUploadedFile(files.cover[0], "cover") : (IS_VERCEL ? req.body?.coverUrl || previous.coverUrl : previous.coverUrl);
     audioUrl = files.audio ? await storeUploadedFile(files.audio[0], "audio") : (IS_VERCEL ? req.body?.audioUrl || previous.audioUrl : previous.audioUrl);
     let pdfUrl = previous.pdfUrl || null;
+    let textUrl = previous.textUrl || null;
     let pageCount = previous.pageCount || 0;
     if (files.pdf?.[0] || req.body?.pdfUrl) {
       const pdf = await storePrivatePdf(IS_VERCEL ? req.body.pdfUrl : files.pdf[0], previous.id);
       storedPdf = pdf;
       pdfUrl = pdf?.pdfUrl || null;
+      textUrl = pdf?.textUrl || null;
       pageCount = pdf?.pageCount || 0;
     }
-    const updated = await store.updateBook({ ...previous, id: previous.id, title, author, category, copies, available: copies - activeOrders, coverUrl, audioUrl, pdfUrl, pageCount, description, marathon, readingDays });
+    const updated = await store.updateBook({ ...previous, id: previous.id, title, author, category, copies, available: copies - activeOrders, coverUrl, audioUrl, pdfUrl, textUrl, pageCount, description, marathon, readingDays });
     if (storedPdf && previous.pdfUrl && previous.pdfUrl !== pdfUrl) await removePrivatePdf(previous);
     if (coverUrl !== previous.coverUrl) await removeFile(previous.coverUrl);
     if (audioUrl !== previous.audioUrl) await removeFile(previous.audioUrl);
-    res.json(updated);
+    res.json({ ...publicBook(updated), textAvailable: Boolean(updated.textUrl) });
   } catch (error) {
     await removeUploadedFiles(files);
     if (IS_VERCEL) {
@@ -908,6 +960,7 @@ app.post("/api/read/:bookId/start", requireStudent, asyncRoute(async (req, res) 
     ok: true,
     token: createReaderToken(req.user.id, book.id),
     totalPages: book.pageCount,
+    textAvailable: Boolean(book.textUrl),
     lastPage: borrow?.lastPage || 1,
     progress: borrow?.progress || 0,
     endAt,
@@ -923,6 +976,7 @@ app.get("/api/read/:bookId/token", requireStudent, asyncRoute(async (req, res) =
   res.json({
     token: createReaderToken(req.user.id, book.id),
     totalPages: book.pageCount,
+    textAvailable: Boolean(book.textUrl),
     title: book.title,
     readerName: req.user.name,
     readerPhoneLastTwo: String(req.user.phone || "").slice(-2),
@@ -945,6 +999,39 @@ app.post("/api/read/:bookId/progress", requireStudent, asyncRoute(async (req, re
   await store.saveBorrowProgress(req.user.id, book.id, page, Math.max(0, Math.min(100, Math.round(progress))));
   res.set("Cache-Control", "no-store");
   res.json({ ok: true });
+}));
+
+app.get("/api/read/:bookId/text", requireStudent, asyncRoute(async (req, res, next) => {
+  const book = await store.getBook(req.params.bookId);
+  if (!book?.textUrl) return res.status(404).json({ error: "Text reader is not available for this book" });
+  const token = readReaderToken(req.query.token);
+  if (!token || token.userId !== req.user.id || token.bookId !== book.id) {
+    return res.status(403).json({ error: "Reader session expired" });
+  }
+  const borrow = await store.activeBorrow(req.user.id, book.id);
+  if (!borrow) return res.status(403).json({ error: "Your reading window has expired" });
+  res.set({
+    "Cache-Control": "no-store, no-cache, must-revalidate, private",
+    "Pragma": "no-cache",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Type": "application/json; charset=utf-8",
+  });
+  if (IS_VERCEL) {
+    if (!USE_PRIVATE_PDF_STORAGE || !isPrivateBlobUrl(book.textUrl)) {
+      return res.status(503).json({ error: "Private text storage is not configured" });
+    }
+    const blob = await getBlob(book.textUrl, {
+      access: "private", token: PRIVATE_BLOB_TOKEN, storeId: PRIVATE_BLOB_STORE_ID,
+    });
+    if (!blob || blob.statusCode !== 200) return res.status(404).json({ error: "Book text not found" });
+    const stream = Readable.fromWeb(blob.stream);
+    stream.on("error", next);
+    return stream.pipe(res);
+  }
+  if (!fs.existsSync(book.textUrl)) return res.status(404).json({ error: "Book text not found" });
+  const stream = fs.createReadStream(book.textUrl);
+  stream.on("error", next);
+  return stream.pipe(res);
 }));
 
 app.get("/api/read/:bookId/page/:n", requireStudent, asyncRoute(async (req, res) => {
@@ -973,22 +1060,24 @@ app.get("/api/read/:bookId/page/:n", requireStudent, asyncRoute(async (req, res)
     });
     return Readable.fromWeb(blob.stream).pipe(res);
   }
-  const pageFile = path.join(PDF_PAGE_DIR, book.id, `${page}.jpg`);
-  if (!fs.existsSync(pageFile)) return res.status(404).json({ error: "Page image not found" });
+  const pageFile = path.join(localPdfPageDir(book.id, book.pdfUrl), `${page}.jpg`);
+  const legacyPageFile = path.join(PDF_PAGE_DIR, book.id, `${page}.jpg`);
+  const availablePageFile = fs.existsSync(pageFile) ? pageFile : legacyPageFile;
+  if (!fs.existsSync(availablePageFile)) return res.status(404).json({ error: "Page image not found" });
   res.set({
     "Cache-Control": "no-store, no-cache, must-revalidate, private",
     "Pragma": "no-cache",
     "Content-Disposition": "inline",
   });
   res.type("image/jpeg");
-  res.sendFile(pageFile);
+  res.sendFile(availablePageFile);
 }));
 
 app.use("/api", (req, res) => res.status(404).json({ error: "API route not found" }));
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
   if (error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE") {
-    return res.status(413).json({ error: "Fayl hajmi chegaradan oshib ketdi. Muqova 10 MB, audio 20 MB, PDF 50 MB dan katta bo‘lmasin." });
+    return res.status(413).json({ error: "Fayl hajmi chegaradan oshib ketdi. Muqova 10 MB, audio 20 MB, PDF 100 MB dan katta bo‘lmasin." });
   }
   if (error.code === "DATABASE_NOT_CONFIGURED") {
     return res.status(503).json({
