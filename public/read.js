@@ -1,5 +1,7 @@
 const $ = (selector, root = document) => root.querySelector(selector);
-const API_BASE_URL = String(window.SCHOOL_LIBRARY_API_BASE_URL || "").replace(/\/+$/, "");
+const API_BASE_URL = window.Capacitor?.isNativePlatform?.()
+  ? String(window.SCHOOL_LIBRARY_API_BASE_URL || "").replace(/\/+$/, "")
+  : "";
 const bookId = decodeURIComponent(location.pathname.split("/").filter(Boolean)[1] || "");
 const state = { token: "", totalPages: 0, lastPage: 1, progress: 0, endAt: 0, currentPage: 1, mode: "vertical", zoom: 100 };
 let progressTimer;

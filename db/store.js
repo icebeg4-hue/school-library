@@ -478,10 +478,10 @@ const store = {
     if (!reservation) return null;
     if (status === "taken" && reservation.status === "reserved") {
       db.prepare("UPDATE reservations SET status='taken', picked_up_at=?, return_by=? WHERE id=?").run(now, now + reservation.days * 864e5, id);
-    } else if (status === "returned" && reservation.status !== "returned") {
+    } else if (status === "returned" && reservation.status === "taken") {
       db.prepare("UPDATE reservations SET status='returned', returned_at=? WHERE id=?").run(now, id);
       if (reservation.book_id) db.prepare("UPDATE books SET available=MIN(copies, available+1) WHERE id=?").run(reservation.book_id);
-    } else if (status === "cancelled" && !["returned", "cancelled"].includes(reservation.status)) {
+    } else if (status === "cancelled" && ["reserved", "taken"].includes(reservation.status)) {
       db.prepare("UPDATE reservations SET status='cancelled', returned_at=? WHERE id=?").run(now, id);
       if (reservation.book_id) db.prepare("UPDATE books SET available=MIN(copies, available+1) WHERE id=?").run(reservation.book_id);
     } else {

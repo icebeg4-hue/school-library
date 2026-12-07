@@ -129,7 +129,9 @@ const state = {
   bookOffset: 0, bookTotal: 0, pageSize: 16, categories: [], currentEditId: null, stats: null,
   quizBookId: null, marathonTimer: null,
 };
-const API_BASE_URL = String(window.SCHOOL_LIBRARY_API_BASE_URL || "").replace(/\/+$/, "");
+const API_BASE_URL = window.Capacitor?.isNativePlatform?.()
+  ? String(window.SCHOOL_LIBRARY_API_BASE_URL || "").replace(/\/+$/, "")
+  : "";
 const apiUrl = (url) => `${API_BASE_URL}${url}`;
 const colors = palette;
 const t = (key, vars = {}) => {
@@ -171,8 +173,21 @@ function make(tag, text, className) {
   if (className) el.className = className;
   return el;
 }
-function safeMediaUrl(url) { return typeof url === "string" && /^\/uploads\/[\w.-]+$/.test(url); }
-function mediaUrl(url) { return API_BASE_URL && safeMediaUrl(url) ? `${API_BASE_URL}${url}` : url; }
+function safeMediaUrl(url) {
+  if (typeof url !== "string") return false;
+  if (/^\/uploads\/[\w.-]+$/.test(url)) return true;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && parsed.hostname.endsWith(".public.blob.vercel-storage.com");
+  } catch {
+    return false;
+  }
+}
+function mediaUrl(url) {
+  return API_BASE_URL && typeof url === "string" && url.startsWith("/uploads/")
+    ? `${API_BASE_URL}${url}`
+    : url;
+}
 function normalizePhone(phone) {
   const digits = phone.replace(/\D/g, "");
   const normalized = digits.startsWith("998") ? `+${digits}` : (digits.length === 9 ? `+998${digits}` : "");

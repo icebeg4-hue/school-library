@@ -111,6 +111,7 @@ require("node:test").test("migrates the JSON library and secures student/admin o
   assert.equal(paged.data.total, 1);
   assert.equal(paged.data.items[0].id, legacyBookId);
   assert.equal(paged.data.items[0].available, 1, "migration subtracts an existing active loan");
+  assert.equal(Object.hasOwn(paged.data.items[0], "pdfUrl"), false, "public catalog responses do not expose private PDF URLs");
 
   const preflight = await request("/api/auth/login", { method: "OPTIONS", headers: { Origin: "https://localhost", "Access-Control-Request-Method": "POST" } });
   assert.equal(preflight.response.headers.get("access-control-allow-origin"), "https://localhost");
@@ -160,6 +161,36 @@ require("node:test").test("migrates the JSON library and secures student/admin o
   });
   assert.equal(reservationReturned.response.status, 200);
   assert.equal(reservationReturned.data.status, "returned");
+  const cancelledReservation = await request("/api/reservations", {
+    method: "POST",
+    cookie: studentCookie,
+    json: { bookId: legacyBookId, days: 5 },
+  });
+  assert.equal(cancelledReservation.response.status, 201);
+  const cancelled = await request(`/api/reservations/${cancelledReservation.data.reservation.id}/status`, {
+    method: "PATCH",
+    cookie: adminCookie,
+    json: { status: "cancelled" },
+  });
+  assert.equal(cancelled.data.status, "cancelled");
+  const activeReservation = await request("/api/reservations", {
+    method: "POST",
+    cookie: studentCookie,
+    json: { bookId: legacyBookId, days: 5 },
+  });
+  assert.equal(activeReservation.response.status, 201);
+  const staleReturn = await request(`/api/reservations/${cancelledReservation.data.reservation.id}/status`, {
+    method: "PATCH",
+    cookie: adminCookie,
+    json: { status: "returned" },
+  });
+  assert.equal(staleReturn.data.status, "cancelled");
+  assert.equal((await request("/api/books")).data.find((book) => book.id === legacyBookId).available, 0);
+  await request(`/api/reservations/${activeReservation.data.reservation.id}/status`, {
+    method: "PATCH",
+    cookie: adminCookie,
+    json: { status: "cancelled" },
+  });
 
   const marathonDb = new Database(path.join(dataDir, "library.sqlite"));
   marathonDb.prepare("UPDATE books SET marathon=1 WHERE id=?").run(legacyBookId);
@@ -240,6 +271,8 @@ require("node:test").test("migrates the JSON library and secures student/admin o
   const readerDb = new Database(path.join(dataDir, "library.sqlite"));
   readerDb.prepare("UPDATE books SET pdf_url=?, page_count=? WHERE id=?").run("/private/pdf.pdf", 1, legacyBookId);
   readerDb.close();
+  const publicBooks = await request("/api/books");
+  assert.equal(Object.hasOwn(publicBooks.data.find((book) => book.id === legacyBookId), "pdfUrl"), false);
   const noReadingWindow = await request(`/api/read/${legacyBookId}/token`, { cookie: studentCookie });
   assert.equal(noReadingWindow.response.status, 403);
   const protectedPageWithoutWindow = await request(`/api/read/${legacyBookId}/page/1?token=invalid`, { cookie: studentCookie });
@@ -262,6 +295,19 @@ require("node:test").test("migrates the JSON library and secures student/admin o
   assert.equal(createdWithoutMedia.response.status, 201);
   assert.equal(createdWithoutMedia.data.title, "JSON Book");
   assert.equal(createdWithoutMedia.data.available, 2);
+  const errorDb = new Database(path.join(dataDir, "library.sqlite"));
+  errorDb.exec("CREATE TRIGGER fail_book_insert BEFORE INSERT ON books BEGIN SELECT RAISE(ABORT, 'internal test error'); END");
+  errorDb.close();
+  const internalError = await request("/api/books", {
+    method: "POST",
+    cookie: adminCookie,
+    json: { title: "Broken Book", author: "Test Writer", category: "Stories", copies: 1 },
+  });
+  assert.equal(internalError.response.status, 500);
+  assert.equal(internalError.data.error, "Internal server error");
+  const cleanupDb = new Database(path.join(dataDir, "library.sqlite"));
+  cleanupDb.exec("DROP TRIGGER fail_book_insert");
+  cleanupDb.close();
 
   const order = await request("/api/orders", {
     method: "POST",

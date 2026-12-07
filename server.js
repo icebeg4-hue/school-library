@@ -12,6 +12,7 @@ const rateLimit = require("express-rate-limit");
 const { del: deleteBlob, get: getBlob, put: putBlob } = require("@vercel/blob");
 const { handleUpload } = require("@vercel/blob/client");
 const { Readable } = require("stream");
+const processPdfPages = require("./lib/process-pdf-pages");
 const store = require("./db/store");
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -256,15 +257,14 @@ async function storePrivatePdf(file, bookId) {
         error.status = 400;
         throw error;
       }
-      for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
-        const image = await document.getPage(pageNumber);
+      await processPdfPages(document, async (pageNumber, image) => {
         const pagePath = privatePdfPagePath(bookId, pageNumber, pdfUrl);
         await putBlob(pagePath, image, {
           access: "private", token: PRIVATE_BLOB_TOKEN, storeId: PRIVATE_BLOB_STORE_ID,
           contentType: "image/jpeg", allowOverwrite: true,
         });
         uploadedPages.push(pagePath);
-      }
+      });
       return { pdfUrl, pageCount };
     } catch (error) {
       for (const pagePath of uploadedPages) {
@@ -286,10 +286,13 @@ async function storePrivatePdf(file, bookId) {
   let pageCount = 0;
   try {
     pageCount = document.length;
-    for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
-      const image = await document.getPage(pageNumber);
+    await processPdfPages(document, async (pageNumber, image) => {
       fs.writeFileSync(path.join(pageDir, `${pageNumber}.jpg`), image);
-    }
+    });
+  } catch (error) {
+    fs.rmSync(pageDir, { recursive: true, force: true });
+    fs.rmSync(pdfPath, { force: true });
+    throw error;
   } finally {
     await document.destroy();
   }
@@ -501,9 +504,9 @@ app.get("/api/books", asyncRoute(async (req, res) => {
       audioOnly: req.query.audioOnly === "1",
       ...page,
     });
-    return res.json({ items: result.books, total: result.total, limit: page.limit, offset: page.offset });
+    return res.json({ items: result.books.map(publicBook), total: result.total, limit: page.limit, offset: page.offset });
   }
-  res.json(await store.allBooks());
+  res.json((await store.allBooks()).map(publicBook));
 }));
 app.get("/api/books/categories", asyncRoute(async (req, res) => res.json(await store.categories())));
 app.post("/api/auth/register", limiter(5, 15 * 60 * 1000), asyncRoute(async (req, res) => {
@@ -993,9 +996,14 @@ app.use((error, req, res, next) => {
       setup: "Set SUPABASE_DB_URL or POSTGRES_URL in Vercel Project Settings > Environment Variables",
     });
   }
-  const status = error instanceof multer.MulterError ? 400 : (error.status || 400);
+  const status = error instanceof multer.MulterError
+    ? 400
+    : Number.isInteger(error.status) && error.status >= 400 && error.status < 600
+      ? error.status
+      : 500;
+  if (status >= 500) console.error("Request failed:", error);
   removeUploadedFiles(req.files).then(() => {
-    res.status(status).json({ error: error.message || "Request failed" });
+    res.status(status).json({ error: status >= 500 ? "Internal server error" : error.message || "Request failed" });
   }).catch((cleanupError) => {
     console.error("Failed to remove rejected upload:", cleanupError.message);
     res.status(500).json({ error: "Request failed and uploaded media cleanup failed" });

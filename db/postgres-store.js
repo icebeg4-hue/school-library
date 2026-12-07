@@ -583,10 +583,10 @@ const store = {
     if (!reservation) return null;
     if (status === "taken" && reservation.status === "reserved") {
       await client.query("UPDATE reservations SET status='taken', picked_up_at=$1, return_by=$2 WHERE id=$3", [now, now + reservation.days * 864e5, id]);
-    } else if (status === "returned" && reservation.status !== "returned") {
+    } else if (status === "returned" && reservation.status === "taken") {
       await client.query("UPDATE reservations SET status='returned', returned_at=$1 WHERE id=$2", [now, id]);
       if (reservation.book_id) await client.query("UPDATE books SET available=LEAST(copies, available+1) WHERE id=$1", [reservation.book_id]);
-    } else if (status === "cancelled" && !["returned", "cancelled"].includes(reservation.status)) {
+    } else if (status === "cancelled" && ["reserved", "taken"].includes(reservation.status)) {
       await client.query("UPDATE reservations SET status='cancelled', returned_at=$1 WHERE id=$2", [now, id]);
       if (reservation.book_id) await client.query("UPDATE books SET available=LEAST(copies, available+1) WHERE id=$1", [reservation.book_id]);
     } else {
@@ -599,8 +599,13 @@ const store = {
     const expired = await query("SELECT * FROM reservations WHERE status='reserved' AND pickup_expires_at<= $1", [now]);
     for (const reservation of expired.rows) {
       await transaction(async (client) => {
-        await client.query("UPDATE reservations SET status='expired' WHERE id=$1", [reservation.id]);
-        if (reservation.book_id) await client.query("UPDATE books SET available=LEAST(copies, available+1) WHERE id=$1", [reservation.book_id]);
+        const updated = await client.query(
+          "UPDATE reservations SET status='expired' WHERE id=$1 AND status='reserved' AND pickup_expires_at<=$2 RETURNING book_id",
+          [reservation.id, now],
+        );
+        if (updated.rowCount === 1 && updated.rows[0].book_id) {
+          await client.query("UPDATE books SET available=LEAST(copies, available+1) WHERE id=$1", [updated.rows[0].book_id]);
+        }
       });
     }
     return expired.rows.length;
