@@ -212,7 +212,7 @@ require("node:test").test("migrates the JSON library and secures student/admin o
   })).response.status, 400);
   assert.equal((await request("/api/blob-upload-token", {
     method: "POST", cookie: adminCookie, json: { type: "pdf" },
-  })).response.status, 400);
+  })).response.status, 503);
   assert.equal((await request("/api/admin/stats", { cookie: studentCookie })).response.status, 401);
 
   const quizQuestions = Array.from({ length: 30 }, (_, index) => ({

@@ -9,8 +9,9 @@ const { promisify } = require("util");
 const helmet = require("helmet");
 const cors = require("cors");
 const rateLimit = require("express-rate-limit");
-const { del: deleteBlob, put: putBlob } = require("@vercel/blob");
+const { del: deleteBlob, get: getBlob, put: putBlob } = require("@vercel/blob");
 const { handleUpload } = require("@vercel/blob/client");
+const { Readable } = require("stream");
 const store = require("./db/store");
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -19,6 +20,9 @@ const ADMIN_PASS = process.env.ADMIN_PASS || "";
 const APP_VERSION = process.env.APP_VERSION || "1.0";
 const IS_VERCEL = Boolean(process.env.VERCEL);
 const USE_BLOB_STORAGE = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+const PRIVATE_BLOB_TOKEN = process.env.PRIVATE_BLOB_READ_WRITE_TOKEN;
+const PRIVATE_BLOB_STORE_ID = process.env.PRIVATE_BLOB_STORE_ID;
+const USE_PRIVATE_PDF_STORAGE = Boolean(PRIVATE_BLOB_TOKEN && PRIVATE_BLOB_STORE_ID);
 const UPLOAD_DIR = process.env.UPLOAD_DIR || (IS_VERCEL ? "/tmp/uploads" : path.join(__dirname, "uploads"));
 const PDF_DIR = process.env.PDF_DIR || (IS_VERCEL ? "/tmp/private/pdfs" : path.join(__dirname, "private", "pdfs"));
 const PDF_PAGE_DIR = process.env.PDF_PAGE_DIR || (IS_VERCEL ? "/tmp/private/pdf-pages" : path.join(__dirname, "private", "pdf-pages"));
@@ -186,7 +190,9 @@ function limiter(max, windowMs) {
 async function removeFile(url) {
   if (!url) return;
   if (url.startsWith("https://")) {
-    if (USE_BLOB_STORAGE) await deleteBlob(url);
+    if (isPrivateBlobUrl(url) && USE_PRIVATE_PDF_STORAGE) {
+      await deleteBlob(url, { token: PRIVATE_BLOB_TOKEN, storeId: PRIVATE_BLOB_STORE_ID });
+    } else if (USE_BLOB_STORAGE) await deleteBlob(url);
     return;
   }
   const file = path.join(UPLOAD_DIR, path.basename(url));
@@ -222,9 +228,53 @@ async function storeUploadedFile(file, type) {
 async function storePrivatePdf(file, bookId) {
   if (!file) return null;
   if (IS_VERCEL) {
-    const error = new Error("Private PDF storage is not available on this Vercel deployment");
-    error.status = 503;
-    throw error;
+    if (!USE_PRIVATE_PDF_STORAGE) {
+      const error = new Error("Private PDF Blob ulanmagan. Vercel’da PDF uchun alohida Private Blob ulash kerak.");
+      error.status = 503;
+      throw error;
+    }
+    const pdfUrl = typeof file === "string" ? file : null;
+    if (!pdfUrl || !isPrivateBlobUrl(pdfUrl)) {
+      const error = new Error("PDF Private Blob manzili noto‘g‘ri");
+      error.status = 400;
+      throw error;
+    }
+    const source = await getBlob(pdfUrl, { access: "private", token: PRIVATE_BLOB_TOKEN, storeId: PRIVATE_BLOB_STORE_ID });
+    if (!source || source.statusCode !== 200) {
+      const error = new Error("Yuklangan PDF topilmadi");
+      error.status = 400;
+      throw error;
+    }
+    const pdfBuffer = Buffer.from(await new Response(source.stream).arrayBuffer());
+    const { pdf } = await import("pdf-to-img");
+    const document = await pdf(pdfBuffer, { format: "jpg", scale: 1.25 });
+    const uploadedPages = [];
+    try {
+      const pageCount = document.length;
+      if (!pageCount || pageCount > 500) {
+        const error = new Error("PDF 1 dan 500 betgacha bo‘lishi kerak.");
+        error.status = 400;
+        throw error;
+      }
+      for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
+        const image = await document.getPage(pageNumber);
+        const pagePath = privatePdfPagePath(bookId, pageNumber, pdfUrl);
+        await putBlob(pagePath, image, {
+          access: "private", token: PRIVATE_BLOB_TOKEN, storeId: PRIVATE_BLOB_STORE_ID,
+          contentType: "image/jpeg", allowOverwrite: true,
+        });
+        uploadedPages.push(pagePath);
+      }
+      return { pdfUrl, pageCount };
+    } catch (error) {
+      for (const pagePath of uploadedPages) {
+        try { await deleteBlob(pagePath, { token: PRIVATE_BLOB_TOKEN, storeId: PRIVATE_BLOB_STORE_ID }); } catch {}
+      }
+      try { await removeFile(pdfUrl); } catch {}
+      throw error;
+    } finally {
+      await document.destroy();
+    }
   }
   const pdfPath = path.join(PDF_DIR, `${bookId}.pdf`);
   fs.copyFileSync(file.path, pdfPath);
@@ -245,8 +295,19 @@ async function storePrivatePdf(file, bookId) {
   }
   return { pdfUrl: pdfPath, pageCount };
 }
-function removePrivatePdf(book) {
+function privatePdfPagePath(bookId, pageNumber, pdfUrl) {
+  const version = crypto.createHash("sha256").update(String(pdfUrl)).digest("hex").slice(0, 16);
+  return `books/pdf-pages/${bookId}/${version}/${pageNumber}.jpg`;
+}
+async function removePrivatePdf(book) {
   if (!book?.pdfUrl) return;
+  if (IS_VERCEL && USE_PRIVATE_PDF_STORAGE) {
+    try { await removeFile(book.pdfUrl); } catch {}
+    for (let page = 1; page <= (book.pageCount || 0); page += 1) {
+      try { await deleteBlob(privatePdfPagePath(book.id, page, book.pdfUrl), { token: PRIVATE_BLOB_TOKEN, storeId: PRIVATE_BLOB_STORE_ID }); } catch {}
+    }
+    return;
+  }
   try { fs.rmSync(book.pdfUrl, { force: true }); } catch {}
   try { fs.rmSync(path.join(PDF_PAGE_DIR, book.id), { recursive: true, force: true }); } catch {}
 }
@@ -254,22 +315,31 @@ function isPublicBlobUrl(value) {
   try { return new URL(value).hostname.endsWith(".public.blob.vercel-storage.com"); }
   catch { return false; }
 }
+function isPrivateBlobUrl(value) {
+  try { return new URL(value).hostname.endsWith(".private.blob.vercel-storage.com"); }
+  catch { return false; }
+}
 function createBlobUploadToken(type) {
+  const secret = type === "pdf" ? PRIVATE_BLOB_TOKEN : process.env.BLOB_READ_WRITE_TOKEN;
+  if (!secret) throw Object.assign(new Error("Kerakli Blob ulanishi topilmadi"), { status: 503 });
   const payload = Buffer.from(JSON.stringify({ type, expiresAt: Date.now() + 60_000 })).toString("base64url");
-  const signature = crypto.createHmac("sha256", process.env.BLOB_READ_WRITE_TOKEN).update(payload).digest("base64url");
+  const signature = crypto.createHmac("sha256", secret).update(payload).digest("base64url");
   return `${payload}.${signature}`;
 }
 function readBlobUploadToken(token) {
-  if (!USE_BLOB_STORAGE || typeof token !== "string") return null;
+  if (typeof token !== "string") return null;
   const [payload, signature] = token.split(".");
   if (!payload || !signature) return null;
-  const expected = crypto.createHmac("sha256", process.env.BLOB_READ_WRITE_TOKEN).update(payload).digest();
+  let tokenData;
+  try { tokenData = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")); } catch { return null; }
+  const secret = tokenData.type === "pdf" ? PRIVATE_BLOB_TOKEN : process.env.BLOB_READ_WRITE_TOKEN;
+  if (!secret || (tokenData.type === "pdf" ? !USE_PRIVATE_PDF_STORAGE : !USE_BLOB_STORAGE)) return null;
+  const expected = crypto.createHmac("sha256", secret).update(payload).digest();
   let actual;
   try { actual = Buffer.from(signature, "base64url"); } catch { return null; }
   if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
   try {
-    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-    return data.expiresAt > Date.now() && ["cover", "audio"].includes(data.type) ? data : null;
+    return tokenData.expiresAt > Date.now() && ["cover", "audio", "pdf"].includes(tokenData.type) ? tokenData : null;
   } catch { return null; }
 }
 function createReaderToken(userId, bookId) {
@@ -369,26 +439,32 @@ app.get("/api/app/availability", asyncRoute(async (req, res) => {
     size: 0,
     version: APP_VERSION,
     mediaStorage: IS_VERCEL ? (USE_BLOB_STORAGE ? "vercel-blob" : "unavailable") : "local",
+    pdfStorage: IS_VERCEL ? (USE_PRIVATE_PDF_STORAGE ? "vercel-private-blob" : "unavailable") : "local",
     databaseConfigured: store.configured !== false,
   });
 }));
 app.post("/api/blob-upload", asyncRoute(async (req, res) => {
   if (!USE_BLOB_STORAGE) return res.status(503).json({ error: "Vercel Blob is not connected to this deployment" });
+  const requestedType = req.body?.payload?.clientPayload;
+  const privatePdfUpload = requestedType === "pdf";
+  if (privatePdfUpload && !USE_PRIVATE_PDF_STORAGE) return res.status(503).json({ error: "PDF uchun Private Blob ulanmagan" });
   const response = await handleUpload({
+    token: privatePdfUpload ? PRIVATE_BLOB_TOKEN : process.env.BLOB_READ_WRITE_TOKEN,
     body: req.body,
     request: req,
     onBeforeGenerateToken: async (pathname, clientPayload) => {
       const uploadToken = readBlobUploadToken(req.get("x-school-upload-token"));
       if (!uploadToken || uploadToken.type !== clientPayload) throw new Error("Administrator upload authorization expired");
-      if (!["cover", "audio"].includes(clientPayload) || !pathname.startsWith(`${clientPayload}/`)) {
+      if (!["cover", "audio", "pdf"].includes(clientPayload) || !pathname.startsWith(`${clientPayload}/`)) {
         throw new Error("Invalid media upload");
       }
+      if (clientPayload === "pdf" && !USE_PRIVATE_PDF_STORAGE) throw new Error("PDF uchun Private Blob ulanmagan");
       const allowedContentTypes = Object.keys(mediaTypes).filter((type) => (
-        clientPayload === "cover" ? type.startsWith("image/") : type.startsWith("audio/")
+        clientPayload === "cover" ? type.startsWith("image/") : clientPayload === "audio" ? type.startsWith("audio/") : type === "application/pdf"
       ));
       return {
         allowedContentTypes,
-        maximumSizeInBytes: clientPayload === "cover" ? 10 * 1024 * 1024 : 20 * 1024 * 1024,
+        maximumSizeInBytes: clientPayload === "cover" ? 10 * 1024 * 1024 : clientPayload === "audio" ? 20 * 1024 * 1024 : 50 * 1024 * 1024,
         addRandomSuffix: true,
         tokenPayload: JSON.stringify({ type: clientPayload }),
       };
@@ -398,12 +474,15 @@ app.post("/api/blob-upload", asyncRoute(async (req, res) => {
 }));
 app.post("/api/blob-upload-token", requireAdmin, (req, res) => {
   if (!USE_BLOB_STORAGE) return res.status(503).json({ error: "Vercel Blob is not connected to this deployment" });
-  if (!["cover", "audio"].includes(req.body?.type)) return res.status(400).json({ error: "Invalid media upload type" });
+  if (!["cover", "audio", "pdf"].includes(req.body?.type)) return res.status(400).json({ error: "Invalid media upload type" });
+  if (req.body.type === "pdf" && !USE_PRIVATE_PDF_STORAGE) return res.status(503).json({ error: "PDF uchun alohida Private Blob ulash kerak" });
   res.json({ token: createBlobUploadToken(req.body.type) });
 });
 app.post("/api/blob-delete", requireAdmin, asyncRoute(async (req, res) => {
-  if (!USE_BLOB_STORAGE) return res.status(503).json({ error: "Vercel Blob is not connected to this deployment" });
-  if (!isPublicBlobUrl(req.body?.url)) return res.status(400).json({ error: "Invalid media URL" });
+  if (!USE_BLOB_STORAGE && !USE_PRIVATE_PDF_STORAGE) return res.status(503).json({ error: "Vercel Blob is not connected to this deployment" });
+  if (isPrivateBlobUrl(req.body?.url)) {
+    if (!USE_PRIVATE_PDF_STORAGE) return res.status(503).json({ error: "Private PDF Blob ulanmagan" });
+  } else if (!isPublicBlobUrl(req.body?.url)) return res.status(400).json({ error: "Invalid media URL" });
   await removeFile(req.body.url);
   res.json({ ok: true });
 }));
@@ -708,22 +787,24 @@ app.post("/api/books", requireAdmin, bookUpload, asyncRoute(async (req, res) => 
   }
   const files = req.files || {};
   const requestedUrls = [req.body?.coverUrl, req.body?.audioUrl].filter(Boolean);
-  if (IS_VERCEL && req.body?.pdfUrl) {
-    return res.status(400).json({ error: "Private PDF reading is not available on this Vercel setup. Add the book without a PDF." });
+  if (IS_VERCEL && req.body?.pdfUrl && (!USE_PRIVATE_PDF_STORAGE || !isPrivateBlobUrl(req.body.pdfUrl))) {
+    return res.status(400).json({ error: "PDF Private Blob manzili noto‘g‘ri yoki Private Blob ulanmagan." });
   }
   if (IS_VERCEL && requestedUrls.some((url) => !isPublicBlobUrl(url))) {
     return res.status(400).json({ error: "Book media must use a Vercel Blob URL" });
   }
   let coverUrl;
   let audioUrl;
+  let storedPdf;
+  const bookId = uid();
   try {
     coverUrl = files.cover ? await storeUploadedFile(files.cover[0], "cover") : (IS_VERCEL ? req.body?.coverUrl || null : null);
     audioUrl = files.audio ? await storeUploadedFile(files.audio[0], "audio") : (IS_VERCEL ? req.body?.audioUrl || null : null);
     let pdfUrl = null;
     let pageCount = 0;
-    const bookId = uid();
-    if (files.pdf?.[0]) {
-      const pdf = await storePrivatePdf(files.pdf[0], bookId);
+    if (files.pdf?.[0] || req.body?.pdfUrl) {
+      const pdf = await storePrivatePdf(IS_VERCEL ? req.body.pdfUrl : files.pdf[0], bookId);
+      storedPdf = pdf;
       pdfUrl = pdf?.pdfUrl || null;
       pageCount = pdf?.pageCount || 0;
     }
@@ -737,6 +818,7 @@ app.post("/api/books", requireAdmin, bookUpload, asyncRoute(async (req, res) => 
     await removeUploadedFiles(files);
     if (IS_VERCEL) {
       for (const url of [coverUrl, audioUrl].filter(isPublicBlobUrl)) await removeFile(url);
+      if (storedPdf) await removePrivatePdf({ id: bookId, ...storedPdf });
     }
     throw error;
   }
@@ -765,32 +847,35 @@ app.put("/api/books/:id", requireAdmin, bookUpload, asyncRoute(async (req, res) 
   }
   const files = req.files || {};
   const requestedUrls = [req.body?.coverUrl, req.body?.audioUrl].filter(Boolean);
-  if (IS_VERCEL && req.body?.pdfUrl) {
-    return res.status(400).json({ error: "Private PDF reading is not available on this Vercel setup. Edit the book without a PDF." });
+  if (IS_VERCEL && req.body?.pdfUrl && (!USE_PRIVATE_PDF_STORAGE || !isPrivateBlobUrl(req.body.pdfUrl))) {
+    return res.status(400).json({ error: "PDF Private Blob manzili noto‘g‘ri yoki Private Blob ulanmagan." });
   }
   if (IS_VERCEL && requestedUrls.some((url) => !isPublicBlobUrl(url))) {
     return res.status(400).json({ error: "Book media must use a Vercel Blob URL" });
   }
   let coverUrl;
   let audioUrl;
+  let storedPdf;
   try {
     coverUrl = files.cover ? await storeUploadedFile(files.cover[0], "cover") : (IS_VERCEL ? req.body?.coverUrl || previous.coverUrl : previous.coverUrl);
     audioUrl = files.audio ? await storeUploadedFile(files.audio[0], "audio") : (IS_VERCEL ? req.body?.audioUrl || previous.audioUrl : previous.audioUrl);
     let pdfUrl = previous.pdfUrl || null;
     let pageCount = previous.pageCount || 0;
-    if (files.pdf?.[0]) {
-      const pdf = await storePrivatePdf(files.pdf[0], previous.id);
+    if (files.pdf?.[0] || req.body?.pdfUrl) {
+      const pdf = await storePrivatePdf(IS_VERCEL ? req.body.pdfUrl : files.pdf[0], previous.id);
+      storedPdf = pdf;
       pdfUrl = pdf?.pdfUrl || null;
       pageCount = pdf?.pageCount || 0;
-      if (previous.pdfUrl && previous.pdfUrl !== pdfUrl) removePrivatePdf({ id: previous.id, pdfUrl: previous.pdfUrl });
     }
     const updated = await store.updateBook({ ...previous, id: previous.id, title, author, category, copies, available: copies - activeOrders, coverUrl, audioUrl, pdfUrl, pageCount, description, marathon, readingDays });
+    if (storedPdf && previous.pdfUrl && previous.pdfUrl !== pdfUrl) await removePrivatePdf(previous);
     if (coverUrl !== previous.coverUrl) await removeFile(previous.coverUrl);
     if (audioUrl !== previous.audioUrl) await removeFile(previous.audioUrl);
     res.json(updated);
   } catch (error) {
     await removeUploadedFiles(files);
     if (IS_VERCEL) {
+      if (storedPdf) await removePrivatePdf({ id: previous.id, ...storedPdf });
       for (const url of [coverUrl !== previous.coverUrl ? coverUrl : null, audioUrl !== previous.audioUrl ? audioUrl : null].filter(isPublicBlobUrl)) {
         await removeFile(url);
       }
@@ -804,7 +889,7 @@ app.delete("/api/books/:id", requireAdmin, asyncRoute(async (req, res) => {
   await removeFile(book.coverUrl);
   await removeFile(book.audioUrl);
   if (isPublicBlobUrl(book.pdfUrl)) await removeFile(book.pdfUrl);
-  removePrivatePdf(book);
+  await removePrivatePdf(book);
   res.json({ ok: true });
 }));
 
@@ -870,6 +955,21 @@ app.get("/api/read/:bookId/page/:n", requireStudent, asyncRoute(async (req, res)
   if (!borrow) return res.status(403).json({ error: "Your reading window has expired" });
   const page = Number(req.params.n);
   if (!Number.isInteger(page) || page < 1 || page > book.pageCount) return res.status(404).json({ error: "Page not found" });
+  if (IS_VERCEL) {
+    if (!USE_PRIVATE_PDF_STORAGE || !isPrivateBlobUrl(book.pdfUrl)) return res.status(503).json({ error: "PDF Private Blob is not configured" });
+    const blob = await getBlob(privatePdfPagePath(book.id, page, book.pdfUrl), {
+      access: "private", token: PRIVATE_BLOB_TOKEN, storeId: PRIVATE_BLOB_STORE_ID,
+    });
+    if (!blob || blob.statusCode !== 200) return res.status(404).json({ error: "Page image not found" });
+    res.set({
+      "Cache-Control": "no-store, no-cache, must-revalidate, private",
+      "Pragma": "no-cache",
+      "Content-Disposition": "inline",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Type": "image/jpeg",
+    });
+    return Readable.fromWeb(blob.stream).pipe(res);
+  }
   const pageFile = path.join(PDF_PAGE_DIR, book.id, `${page}.jpg`);
   if (!fs.existsSync(pageFile)) return res.status(404).json({ error: "Page image not found" });
   res.set({

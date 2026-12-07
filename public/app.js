@@ -509,14 +509,15 @@ function updateMediaInputAvailability() {
   const local = state.mediaStorage === "local";
   const cloud = state.mediaStorage === "vercel-blob";
   const ready = state.mediaStorageKnown;
+  const privatePdf = state.downloadInfo?.pdfStorage === "vercel-private-blob";
   $$('input[name="cover"], input[name="audio"], input[name="pdf"]').forEach((input) => {
-    const supported = ready && (input.name === "pdf" ? local : local || cloud);
+    const supported = ready && (input.name === "pdf" ? local || (cloud && privatePdf) : local || cloud);
     input.disabled = !supported;
     if (supported) input.removeAttribute("title");
     else input.title = !ready
       ? "Server sozlamalari aniqlanmoqda."
       : input.name === "pdf"
-        ? "Virtual PDF o‘qish uchun persistent server kerak."
+        ? "Vercel’da PDF yuklash uchun Private Blob ulanishi kerak."
         : "Rasm/audio yuklash uchun Vercel Blob ulanishi kerak.";
   });
   const message = !ready
@@ -524,7 +525,7 @@ function updateMediaInputAvailability() {
     : state.mediaStorage === "unavailable"
       ? "Vercel Blob ulanmagan. Kitobni media fayllarisiz qo‘shishingiz mumkin."
       : cloud
-        ? "Vercel’da PDF virtual o‘qish yoqilmagan; muqova va audio yuklash mumkin."
+        ? privatePdf ? "Vercel Blob ulangan; PDF maxfiy saqlanadi va ruxsat bilan o‘qiladi." : "PDF uchun alohida Private Blob ulash kerak. Muqova va audio yuklash mumkin."
         : "";
   $$('[data-media-storage-notice]').forEach((node) => {
     node.textContent = message;
@@ -541,13 +542,13 @@ function formatBytes(bytes) {
 }
 async function uploadMedia(file, type) {
   if (!window.schoolLibraryBlobUpload?.upload) throw new Error("Cloud upload is not ready. Refresh and try again.");
-  const maximumBytes = type === "cover" ? 10 * 1024 * 1024 : 20 * 1024 * 1024;
+  const maximumBytes = type === "cover" ? 10 * 1024 * 1024 : type === "audio" ? 20 * 1024 * 1024 : 50 * 1024 * 1024;
   if (file.size > maximumBytes) {
-    throw new Error(type === "cover" ? "Muqova hajmi 10 MB dan kichik bo‘lishi kerak." : "Audio fayl hajmi 20 MB dan kichik bo‘lishi kerak.");
+    throw new Error(type === "cover" ? "Muqova hajmi 10 MB dan kichik bo‘lishi kerak." : type === "audio" ? "Audio fayl hajmi 20 MB dan kichik bo‘lishi kerak." : "PDF hajmi 50 MB dan kichik bo‘lishi kerak.");
   }
   const authorization = await api("/api/blob-upload-token", { method: "POST", json: { type } });
   return window.schoolLibraryBlobUpload.upload(`${type}/${file.name}`, file, {
-    access: "public",
+    access: type === "pdf" ? "private" : "public",
     handleUploadUrl: apiUrl("/api/blob-upload"),
     clientPayload: type,
     headers: { "x-school-upload-token": authorization.token },
@@ -1255,10 +1256,12 @@ async function addBook(event) {
       if (coverBlob) uploaded.push(coverBlob.url);
       const audioBlob = audio ? await uploadMedia(audio, "audio") : null;
       if (audioBlob) uploaded.push(audioBlob.url);
+      const pdfBlob = pdf ? await uploadMedia(pdf, "pdf") : null;
+      if (pdfBlob) uploaded.push(pdfBlob.url);
       const book = bookMetadata(fields);
       await api("/api/books", {
         method: "POST",
-        json: { ...book, coverUrl: coverBlob?.url || null, audioUrl: audioBlob?.url || null },
+        json: { ...book, coverUrl: coverBlob?.url || null, audioUrl: audioBlob?.url || null, ...(pdfBlob ? { pdfUrl: pdfBlob.url } : {}) },
       });
     } else if (mediaStorage === "unavailable") {
       if (cover || audio || pdf) throw new Error("Vercel Blob ulanmagan. Kitobni media fayllarisiz qo‘shing yoki avval Blob’ni ulang.");
@@ -1301,15 +1304,16 @@ async function editBook(event) {
   try {
     const mediaStorage = await ensureMediaStorage();
     if (mediaStorage === "vercel-blob") {
-      if (pdf) throw new Error("Virtual PDF upload is available on the self-hosted server with a persistent disk.");
       const coverBlob = cover ? await uploadMedia(cover, "cover") : null;
       if (coverBlob) uploaded.push(coverBlob.url);
       const audioBlob = audio ? await uploadMedia(audio, "audio") : null;
       if (audioBlob) uploaded.push(audioBlob.url);
+      const pdfBlob = pdf ? await uploadMedia(pdf, "pdf") : null;
+      if (pdfBlob) uploaded.push(pdfBlob.url);
       const book = bookMetadata(fields);
       await api(`/api/books/${encodeURIComponent(state.currentEditId)}`, {
         method: "PUT",
-        json: { ...book, ...(coverBlob ? { coverUrl: coverBlob.url } : {}), ...(audioBlob ? { audioUrl: audioBlob.url } : {}) },
+        json: { ...book, ...(coverBlob ? { coverUrl: coverBlob.url } : {}), ...(audioBlob ? { audioUrl: audioBlob.url } : {}), ...(pdfBlob ? { pdfUrl: pdfBlob.url } : {}) },
       });
     } else if (mediaStorage === "unavailable") {
       if (cover || audio || pdf) throw new Error("Vercel Blob ulanmagan. Media fayllarni tahrirlash uchun avval Blob’ni ulang.");
