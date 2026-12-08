@@ -37,9 +37,18 @@
 .reader-main { height: 100dvh; overflow: auto; padding: calc(75px + env(safe-area-inset-top)) 8px calc(22px + env(safe-area-inset-bottom)); overscroll-behavior: contain; }
 .reader-loading { position: absolute; inset: 58px 0 auto; padding: 18px; text-align: center; color: #75827b; }
 .reader-pages.vertical { display: grid; justify-items: center; gap: 10px; }
+.reader-pages.text { width: min(100%, 820px); margin: 0 auto; }
+.reader-text-page { width: 100%; padding: 20px 20px 30px; color: #253b34; font-family: Georgia, "Times New Roman", serif; font-size: var(--reader-font-size, 18px); line-height: 1.8; }
+.reader-text-page p { margin: 0; text-align: justify; overflow-wrap: anywhere; }
+.reader-page-number { display: block; padding-top: 16px; color: #75827b; font: 11px/1.3 system-ui, sans-serif; text-align: center; opacity: .7; }
+.reader-body[data-theme="sepia"] .reader-text-page { color: #403727; }
+.reader-body[data-theme="night"] .reader-text-page { color: #e7ece8; }
+.reader-body[data-theme="night"] .reader-page-number { color: #a7b3ac; }
 .reader-page { display: block; width: min(100%, 860px); max-width: calc(var(--reader-zoom, 100) * 1%); height: auto; background: #fff; box-shadow: 0 8px 28px rgba(20,45,36,.12); pointer-events: none; }
 .reader-pages.horizontal { display: flex; align-items: start; width: 100%; min-height: calc(100dvh - 95px); overflow-x: auto; scroll-snap-type: x mandatory; gap: 12px; }
 .reader-pages.horizontal .reader-page { flex: 0 0 100%; width: 100%; max-width: 100%; margin: auto 0; scroll-snap-align: center; }
+.reader-pages.horizontal.text .reader-text-page { flex: 0 0 min(100%, 760px); width: min(100%, 760px); min-height: calc(100dvh - 150px); margin: 0 auto; scroll-snap-align: center; }
+.reader-pages.horizontal.text .reader-text-page .reader-page { width: 100%; max-width: 100%; }
 .reader-settings { position: fixed; z-index: 30; right: 12px; bottom: 12px; left: 12px; display: grid; gap: 14px; max-width: 420px; margin: auto; padding: 22px; border-radius: 24px 24px 18px 18px; background: rgba(255,255,255,.96); box-shadow: 0 18px 60px rgba(10,35,25,.24); transform: translateY(calc(100% + 30px)); transition: transform .35s cubic-bezier(.2,.9,.25,1.1); }
 .reader-settings.open { transform: translateY(0); }
 .reader-settings h2 { margin: 0; font: 600 20px Georgia, serif; }

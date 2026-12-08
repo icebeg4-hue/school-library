@@ -41,6 +41,8 @@ const copy = {
     categoryAll: "Barchasi", downloadIos: "iPhone yoki iPad uchun", registeredAs: "Hisobingiz",
     greeting: "Assalomu alaykum", studentBooks: "Kitobxon", adminLoginError: "Kirish ma'lumotlari noto'g'ri.",
     returned: "Qaytarildi", markReturned: "Qaytarildi", deleteBook: "O'chirish", bookAdded: "Kitob qo'shildi",
+    bookAddedText: "Kitob qo'shildi. Matnli o'qish tayyor.", bookAddedScanned: "Kitob qo'shildi. PDF matni ajratilmadi; sahifalar rasm ko'rinishida o'qiladi.",
+    pdfUploading: "PDF yuklanmoqda…", pdfProcessing: "PDF matni tayyorlanmoqda…",
     deleteConfirm: "Bu kitobni o'chirasizmi?", orderExport: "Buyurtmalar", outOfStock: "Hozircha mavjud emas",
     copiesLeft: "Nusxalar: {available}/{copies}", takeBook: "Olib ketildi", students: "O'quvchilar",
     totalBooks: "Jami kitob", activeOrders: "Faol buyurtma", overdueCount: "Muddati o'tgan", registeredStudents: "O'quvchilar",
@@ -77,6 +79,8 @@ const copy = {
     categoryAll: "All books", downloadIos: "For iPhone or iPad", registeredAs: "Your account",
     greeting: "Welcome", studentBooks: "Reader", adminLoginError: "The username or password is incorrect.",
     returned: "Returned", markReturned: "Returned", deleteBook: "Delete", bookAdded: "Book added",
+    bookAddedText: "Book added. Text reader is ready.", bookAddedScanned: "Book added. No selectable PDF text; pages will be read as images.",
+    pdfUploading: "Uploading PDF…", pdfProcessing: "Preparing PDF text…",
     deleteConfirm: "Delete this book?", orderExport: "Orders", outOfStock: "Currently unavailable",
     copiesLeft: "Copies: {available}/{copies}", takeBook: "Checked out", students: "Students",
     totalBooks: "Total books", activeOrders: "Active orders", overdueCount: "Overdue", registeredStudents: "Students",
@@ -115,6 +119,8 @@ const copy = {
     categoryAll: "Все книги", downloadIos: "Для iPhone или iPad", registeredAs: "Ваш аккаунт",
     greeting: "Здравствуйте", studentBooks: "Читатель", adminLoginError: "Неверное имя пользователя или пароль.",
     returned: "Возвращена", markReturned: "Возвращена", deleteBook: "Удалить", bookAdded: "Книга добавлена",
+    bookAddedText: "Книга добавлена. Текстовый режим готов.", bookAddedScanned: "Книга добавлена. Текст PDF не извлечён; страницы будут показаны как изображения.",
+    pdfUploading: "Загрузка PDF…", pdfProcessing: "Подготовка текста PDF…",
     deleteConfirm: "Удалить эту книгу?", orderExport: "Заказы", outOfStock: "Пока нет в наличии",
     copiesLeft: "Экземпляры: {available}/{copies}", takeBook: "Выдана", students: "Ученики",
     totalBooks: "Всего книг", activeOrders: "Активные заказы", overdueCount: "Просрочено", registeredStudents: "Ученики",
@@ -129,7 +135,9 @@ const state = {
   bookOffset: 0, bookTotal: 0, pageSize: 16, categories: [], currentEditId: null, stats: null,
   quizBookId: null, marathonTimer: null,
 };
-const API_BASE_URL = String(window.SCHOOL_LIBRARY_API_BASE_URL || "").replace(/\/+$/, "");
+const API_BASE_URL = window.Capacitor?.isNativePlatform?.()
+  ? String(window.SCHOOL_LIBRARY_API_BASE_URL || "").replace(/\/+$/, "")
+  : "";
 const apiUrl = (url) => `${API_BASE_URL}${url}`;
 const colors = palette;
 const t = (key, vars = {}) => {
@@ -171,8 +179,21 @@ function make(tag, text, className) {
   if (className) el.className = className;
   return el;
 }
-function safeMediaUrl(url) { return typeof url === "string" && /^\/uploads\/[\w.-]+$/.test(url); }
-function mediaUrl(url) { return API_BASE_URL && safeMediaUrl(url) ? `${API_BASE_URL}${url}` : url; }
+function safeMediaUrl(url) {
+  if (typeof url !== "string") return false;
+  if (/^\/uploads\/[\w.-]+$/.test(url)) return true;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && parsed.hostname.endsWith(".public.blob.vercel-storage.com");
+  } catch {
+    return false;
+  }
+}
+function mediaUrl(url) {
+  return API_BASE_URL && typeof url === "string" && url.startsWith("/uploads/")
+    ? `${API_BASE_URL}${url}`
+    : url;
+}
 function normalizePhone(phone) {
   const digits = phone.replace(/\D/g, "");
   const normalized = digits.startsWith("998") ? `+${digits}` : (digits.length === 9 ? `+998${digits}` : "");
@@ -542,9 +563,9 @@ function formatBytes(bytes) {
 }
 async function uploadMedia(file, type) {
   if (!window.schoolLibraryBlobUpload?.upload) throw new Error("Cloud upload is not ready. Refresh and try again.");
-  const maximumBytes = type === "cover" ? 10 * 1024 * 1024 : type === "audio" ? 20 * 1024 * 1024 : 50 * 1024 * 1024;
+  const maximumBytes = type === "cover" ? 10 * 1024 * 1024 : type === "audio" ? 20 * 1024 * 1024 : 100 * 1024 * 1024;
   if (file.size > maximumBytes) {
-    throw new Error(type === "cover" ? "Muqova hajmi 10 MB dan kichik bo‘lishi kerak." : type === "audio" ? "Audio fayl hajmi 20 MB dan kichik bo‘lishi kerak." : "PDF hajmi 50 MB dan kichik bo‘lishi kerak.");
+    throw new Error(type === "cover" ? "Muqova hajmi 10 MB dan kichik bo‘lishi kerak." : type === "audio" ? "Audio fayl hajmi 20 MB dan kichik bo‘lishi kerak." : "PDF hajmi 100 MB dan oshmasligi kerak.");
   }
   const authorization = await api("/api/blob-upload-token", { method: "POST", json: { type } });
   return window.schoolLibraryBlobUpload.upload(`${type}/${file.name}`, file, {
@@ -563,6 +584,12 @@ function bookMetadata(fields) {
   book.readingDays = Number(fields.get("readingDays") || 30);
   for (const name of ["cover", "audio", "pdf", "newCategory"]) delete book[name];
   return book;
+}
+function setBookUploadStatus(form, message) {
+  const status = $("[data-book-upload-status]", form);
+  if (!status) return;
+  status.textContent = message;
+  status.classList.toggle("hide", !message);
 }
 async function discardUploadedMedia(urls) {
   for (const url of urls) {
@@ -1246,12 +1273,14 @@ async function addBook(event) {
   const pdf = $("input[name=pdf]", form)?.files[0];
   if (cover?.size > 10 * 1024 * 1024) { toast("Muqova hajmi 10 MB dan kichik bo‘lishi kerak.", true); return; }
   if (audio?.size > 20 * 1024 * 1024) { toast("Audio fayl hajmi 20 MB dan kichik bo‘lishi kerak.", true); return; }
-  if (pdf?.size > 50 * 1024 * 1024) { toast("PDF fayl hajmi 50 MB dan kichik bo‘lishi kerak.", true); return; }
+  if (pdf?.size > 100 * 1024 * 1024) { toast("PDF fayl hajmi 100 MB dan oshmasligi kerak.", true); return; }
   const button = $("button[type=submit]", form);
   button.disabled = true;
   const uploaded = [];
+  setBookUploadStatus(form, pdf ? t("pdfUploading") : "");
   try {
     const mediaStorage = await ensureMediaStorage();
+    let created;
     if (mediaStorage === "vercel-blob") {
       const coverBlob = cover ? await uploadMedia(cover, "cover") : null;
       if (coverBlob) uploaded.push(coverBlob.url);
@@ -1260,16 +1289,17 @@ async function addBook(event) {
       const pdfBlob = pdf ? await uploadMedia(pdf, "pdf") : null;
       if (pdfBlob) uploaded.push(pdfBlob.url);
       const book = bookMetadata(fields);
-      await api("/api/books", {
+      if (pdf) setBookUploadStatus(form, t("pdfProcessing"));
+      created = await api("/api/books", {
         method: "POST",
         json: { ...book, coverUrl: coverBlob?.url || null, audioUrl: audioBlob?.url || null, ...(pdfBlob ? { pdfUrl: pdfBlob.url } : {}) },
       });
     } else if (mediaStorage === "unavailable") {
       if (cover || audio || pdf) throw new Error("Vercel Blob ulanmagan. Kitobni media fayllarisiz qo‘shing yoki avval Blob’ni ulang.");
-      await api("/api/books", { method: "POST", json: bookMetadata(fields) });
+      created = await api("/api/books", { method: "POST", json: bookMetadata(fields) });
     } else if (mediaStorage === "unknown") {
       if (cover || audio || pdf) throw new Error("Media sozlamasini aniqlab bo‘lmadi. Media fayllarisiz qayta urinib ko‘ring yoki sahifani yangilang.");
-      await api("/api/books", { method: "POST", json: bookMetadata(fields) });
+      created = await api("/api/books", { method: "POST", json: bookMetadata(fields) });
     } else {
       fields.delete("cover");
       fields.delete("audio");
@@ -1277,13 +1307,16 @@ async function addBook(event) {
       if (cover) fields.append("cover", cover);
       if (audio) fields.append("audio", audio);
       if (pdf) fields.append("pdf", pdf);
-      await api("/api/books", { method: "POST", body: fields });
+      if (pdf) setBookUploadStatus(form, t("pdfProcessing"));
+      created = await api("/api/books", { method: "POST", body: fields });
     }
     form.reset();
-    toast(t("bookAdded"));
+    setBookUploadStatus(form, "");
+    toast(pdf ? created.textAvailable ? t("bookAddedText") : t("bookAddedScanned") : t("bookAdded"));
     await loadBooks();
   } catch (error) {
     if (state.mediaStorage === "vercel-blob") await discardUploadedMedia(uploaded);
+    setBookUploadStatus(form, error.message);
     toast(error.message, true);
   }
   finally { button.disabled = false; }
@@ -1297,13 +1330,15 @@ async function editBook(event) {
   const pdf = form.elements.pdf?.files[0];
   if (cover?.size > 10 * 1024 * 1024) { $(".form-error", form).textContent = "Muqova hajmi 10 MB dan kichik bo‘lishi kerak."; return; }
   if (audio?.size > 20 * 1024 * 1024) { $(".form-error", form).textContent = "Audio fayl hajmi 20 MB dan kichik bo‘lishi kerak."; return; }
-  if (pdf?.size > 50 * 1024 * 1024) { $(".form-error", form).textContent = "PDF fayl hajmi 50 MB dan kichik bo‘lishi kerak."; return; }
+  if (pdf?.size > 100 * 1024 * 1024) { $(".form-error", form).textContent = "PDF fayl hajmi 100 MB dan oshmasligi kerak."; return; }
   const submit = $("button[type=submit]", form);
   submit.disabled = true;
   $(".form-error", form).textContent = "";
   const uploaded = [];
+  setBookUploadStatus(form, pdf ? t("pdfUploading") : "");
   try {
     const mediaStorage = await ensureMediaStorage();
+    let updated;
     if (mediaStorage === "vercel-blob") {
       const coverBlob = cover ? await uploadMedia(cover, "cover") : null;
       if (coverBlob) uploaded.push(coverBlob.url);
@@ -1312,26 +1347,29 @@ async function editBook(event) {
       const pdfBlob = pdf ? await uploadMedia(pdf, "pdf") : null;
       if (pdfBlob) uploaded.push(pdfBlob.url);
       const book = bookMetadata(fields);
-      await api(`/api/books/${encodeURIComponent(state.currentEditId)}`, {
+      if (pdf) setBookUploadStatus(form, t("pdfProcessing"));
+      updated = await api(`/api/books/${encodeURIComponent(state.currentEditId)}`, {
         method: "PUT",
         json: { ...book, ...(coverBlob ? { coverUrl: coverBlob.url } : {}), ...(audioBlob ? { audioUrl: audioBlob.url } : {}), ...(pdfBlob ? { pdfUrl: pdfBlob.url } : {}) },
       });
     } else if (mediaStorage === "unavailable") {
       if (cover || audio || pdf) throw new Error("Vercel Blob ulanmagan. Media fayllarni tahrirlash uchun avval Blob’ni ulang.");
-      await api(`/api/books/${encodeURIComponent(state.currentEditId)}`, { method: "PUT", json: bookMetadata(fields) });
+      updated = await api(`/api/books/${encodeURIComponent(state.currentEditId)}`, { method: "PUT", json: bookMetadata(fields) });
     } else if (mediaStorage === "unknown") {
       if (cover || audio || pdf) throw new Error("Media sozlamasini aniqlab bo‘lmadi. Media fayllarisiz qayta urinib ko‘ring yoki sahifani yangilang.");
-      await api(`/api/books/${encodeURIComponent(state.currentEditId)}`, { method: "PUT", json: bookMetadata(fields) });
+      updated = await api(`/api/books/${encodeURIComponent(state.currentEditId)}`, { method: "PUT", json: bookMetadata(fields) });
     } else {
       for (const name of ["cover", "audio", "pdf"]) if (!form.elements[name]?.files.length) fields.delete(name);
-      await api(`/api/books/${encodeURIComponent(state.currentEditId)}`, { method: "PUT", body: fields });
+      if (pdf) setBookUploadStatus(form, t("pdfProcessing"));
+      updated = await api(`/api/books/${encodeURIComponent(state.currentEditId)}`, { method: "PUT", body: fields });
     }
     closeModal($("#editBookModal"));
-    toast("Kitob ma'lumotlari saqlandi");
+    toast(pdf ? updated.textAvailable ? t("bookAddedText") : t("bookAddedScanned") : "Kitob ma'lumotlari saqlandi");
     await loadBooks();
   } catch (error) {
     if (state.mediaStorage === "vercel-blob") await discardUploadedMedia(uploaded);
     $(".form-error", form).textContent = error.message;
+    setBookUploadStatus(form, error.message);
   }
   finally { submit.disabled = false; }
 }

@@ -11,6 +11,7 @@ const root = path.join(__dirname, "..");
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "school-library-test-"));
 const dataDir = path.join(tempDir, "data");
 const uploadDir = path.join(tempDir, "uploads");
+const pdfTextDir = path.join(tempDir, "private", "pdf-text");
 const legacyBookId = "legacy-book-id";
 const legacyOrderId = "legacy-order-id";
 let server;
@@ -37,6 +38,7 @@ async function startServer() {
       BLOB_READ_WRITE_TOKEN: "test-blob-read-write-token",
       DATA_DIR: dataDir,
       UPLOAD_DIR: uploadDir,
+      PDF_TEXT_DIR: pdfTextDir,
       CORS_ORIGINS: "https://localhost",
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -84,6 +86,7 @@ port = 30000 + (process.pid % 20000);
 baseUrl = `http://127.0.0.1:${port}`;
 fs.mkdirSync(dataDir, { recursive: true });
 fs.mkdirSync(uploadDir, { recursive: true });
+fs.mkdirSync(pdfTextDir, { recursive: true });
 fs.writeFileSync(path.join(dataDir, "db.json"), JSON.stringify({
   books: [{ id: legacyBookId, title: "Migrated Story", author: "Legacy Author", copies: 2, coverUrl: null, audioUrl: null, added: 1700000000000 }],
   orders: [{ id: legacyOrderId, bookId: legacyBookId, title: "Migrated Story", name: "Old Reader", phone: "+998901234567", days: 5, at: 1700000000000 }],
@@ -111,6 +114,7 @@ require("node:test").test("migrates the JSON library and secures student/admin o
   assert.equal(paged.data.total, 1);
   assert.equal(paged.data.items[0].id, legacyBookId);
   assert.equal(paged.data.items[0].available, 1, "migration subtracts an existing active loan");
+  assert.equal(Object.hasOwn(paged.data.items[0], "pdfUrl"), false, "public catalog responses do not expose private PDF URLs");
 
   const preflight = await request("/api/auth/login", { method: "OPTIONS", headers: { Origin: "https://localhost", "Access-Control-Request-Method": "POST" } });
   assert.equal(preflight.response.headers.get("access-control-allow-origin"), "https://localhost");
@@ -160,6 +164,36 @@ require("node:test").test("migrates the JSON library and secures student/admin o
   });
   assert.equal(reservationReturned.response.status, 200);
   assert.equal(reservationReturned.data.status, "returned");
+  const cancelledReservation = await request("/api/reservations", {
+    method: "POST",
+    cookie: studentCookie,
+    json: { bookId: legacyBookId, days: 5 },
+  });
+  assert.equal(cancelledReservation.response.status, 201);
+  const cancelled = await request(`/api/reservations/${cancelledReservation.data.reservation.id}/status`, {
+    method: "PATCH",
+    cookie: adminCookie,
+    json: { status: "cancelled" },
+  });
+  assert.equal(cancelled.data.status, "cancelled");
+  const activeReservation = await request("/api/reservations", {
+    method: "POST",
+    cookie: studentCookie,
+    json: { bookId: legacyBookId, days: 5 },
+  });
+  assert.equal(activeReservation.response.status, 201);
+  const staleReturn = await request(`/api/reservations/${cancelledReservation.data.reservation.id}/status`, {
+    method: "PATCH",
+    cookie: adminCookie,
+    json: { status: "returned" },
+  });
+  assert.equal(staleReturn.data.status, "cancelled");
+  assert.equal((await request("/api/books")).data.find((book) => book.id === legacyBookId).available, 0);
+  await request(`/api/reservations/${activeReservation.data.reservation.id}/status`, {
+    method: "PATCH",
+    cookie: adminCookie,
+    json: { status: "cancelled" },
+  });
 
   const marathonDb = new Database(path.join(dataDir, "library.sqlite"));
   marathonDb.prepare("UPDATE books SET marathon=1 WHERE id=?").run(legacyBookId);
@@ -238,12 +272,31 @@ require("node:test").test("migrates the JSON library and secures student/admin o
   assert.equal(submittedQuiz.data.passed, true);
 
   const readerDb = new Database(path.join(dataDir, "library.sqlite"));
-  readerDb.prepare("UPDATE books SET pdf_url=?, page_count=? WHERE id=?").run("/private/pdf.pdf", 1, legacyBookId);
+  const readerTextFile = path.join(pdfTextDir, `${legacyBookId}.json`);
+  fs.writeFileSync(readerTextFile, JSON.stringify({ pages: ["Private reader text"] }));
+  readerDb.prepare("UPDATE books SET pdf_url=?, text_url=?, page_count=? WHERE id=?")
+    .run("/private/pdf.pdf", readerTextFile, 1, legacyBookId);
   readerDb.close();
+  const publicBooks = await request("/api/books");
+  assert.equal(Object.hasOwn(publicBooks.data.find((book) => book.id === legacyBookId), "pdfUrl"), false);
+  assert.equal(Object.hasOwn(publicBooks.data.find((book) => book.id === legacyBookId), "textUrl"), false);
   const noReadingWindow = await request(`/api/read/${legacyBookId}/token`, { cookie: studentCookie });
   assert.equal(noReadingWindow.response.status, 403);
   const protectedPageWithoutWindow = await request(`/api/read/${legacyBookId}/page/1?token=invalid`, { cookie: studentCookie });
   assert.equal(protectedPageWithoutWindow.response.status, 403);
+  const protectedTextWithoutWindow = await request(`/api/read/${legacyBookId}/text?token=invalid`, { cookie: studentCookie });
+  assert.equal(protectedTextWithoutWindow.response.status, 403);
+  const readingSession = await request(`/api/read/${legacyBookId}/start`, { method: "POST", cookie: studentCookie });
+  assert.equal(readingSession.response.status, 200);
+  assert.equal(readingSession.data.textAvailable, true);
+  const protectedText = await request(
+    `/api/read/${legacyBookId}/text?token=${encodeURIComponent(readingSession.data.token)}`,
+    { cookie: studentCookie },
+  );
+  assert.equal(protectedText.response.status, 200);
+  assert.deepEqual(protectedText.data.pages, ["Private reader text"]);
+  const wrongReaderToken = await request(`/api/read/${legacyBookId}/text?token=invalid`, { cookie: studentCookie });
+  assert.equal(wrongReaderToken.response.status, 403);
 
   const newBook = new FormData();
   newBook.append("title", "One Copy Book");
@@ -262,6 +315,19 @@ require("node:test").test("migrates the JSON library and secures student/admin o
   assert.equal(createdWithoutMedia.response.status, 201);
   assert.equal(createdWithoutMedia.data.title, "JSON Book");
   assert.equal(createdWithoutMedia.data.available, 2);
+  const errorDb = new Database(path.join(dataDir, "library.sqlite"));
+  errorDb.exec("CREATE TRIGGER fail_book_insert BEFORE INSERT ON books BEGIN SELECT RAISE(ABORT, 'internal test error'); END");
+  errorDb.close();
+  const internalError = await request("/api/books", {
+    method: "POST",
+    cookie: adminCookie,
+    json: { title: "Broken Book", author: "Test Writer", category: "Stories", copies: 1 },
+  });
+  assert.equal(internalError.response.status, 500);
+  assert.equal(internalError.data.error, "Internal server error");
+  const cleanupDb = new Database(path.join(dataDir, "library.sqlite"));
+  cleanupDb.exec("DROP TRIGGER fail_book_insert");
+  cleanupDb.close();
 
   const order = await request("/api/orders", {
     method: "POST",
