@@ -549,6 +549,7 @@ async function uploadMedia(file, type) {
   const authorization = await api("/api/blob-upload-token", { method: "POST", json: { type } });
   return window.schoolLibraryBlobUpload.upload(`${type}/${file.name}`, file, {
     access: type === "pdf" ? "private" : "public",
+    contentType: type === "pdf" ? "application/pdf" : (file.type || undefined),
     handleUploadUrl: apiUrl("/api/blob-upload"),
     clientPayload: type,
     headers: { "x-school-upload-token": authorization.token },
