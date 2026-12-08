@@ -615,6 +615,7 @@ async function setUser(user, successText) {
   $("#logoutButton").classList.toggle("hide", !user);
   $("#guestProfile").classList.toggle("hide", Boolean(user));
   $("#signedProfile").classList.toggle("hide", !user);
+  document.body.classList.toggle("auth-locked", !user);
   if (user) {
     showView(user.role === "admin" ? "admin" : (state.pendingView || "books"));
     state.pendingView = null;
@@ -1491,6 +1492,7 @@ async function init() {
   try {
     const result = await api("/api/auth/me");
     if (result.user) await setUser(result.user);
+    else document.body.classList.add("auth-locked");
   } catch (error) {
     if (!/unauthorized/i.test(error.message)) toast(error.message, true);
   }
