@@ -60,19 +60,26 @@ const mediaTypes = {
   "audio/x-wav": ".wav", "audio/ogg": ".ogg", "audio/webm": ".webm",
   "application/pdf": ".pdf",
 };
+function uploadedFileExtension(file) {
+  if (mediaTypes[file.mimetype]) return mediaTypes[file.mimetype];
+  // Some browsers send a PDF without the application/pdf type; trust the file name then.
+  if (file.fieldname === "pdf" && /\.pdf$/i.test(file.originalname || "")) return ".pdf";
+  return "";
+}
 const upload = multer({
   storage: IS_VERCEL ? multer.memoryStorage() : multer.diskStorage({
     destination: UPLOAD_DIR,
-    filename: (req, file, callback) => callback(null, `${uid()}${mediaTypes[file.mimetype]}`),
+    filename: (req, file, callback) => callback(null, `${uid()}${uploadedFileExtension(file)}`),
   }),
   limits: { fileSize: MAX_PDF_SIZE, files: 3, fields: 12, fieldSize: 2048 },
   fileFilter: (req, file, callback) => {
+    const extension = uploadedFileExtension(file);
     const validField = file.fieldname === "cover"
       ? file.mimetype.startsWith("image/")
       : file.fieldname === "audio"
         ? file.mimetype.startsWith("audio/")
-        : file.fieldname === "pdf" && file.mimetype === "application/pdf";
-    if (!mediaTypes[file.mimetype] || !validField) return callback(new Error("Unsupported image or audio file type"));
+        : file.fieldname === "pdf" && extension === ".pdf";
+    if (!extension || !validField) return callback(new Error("Unsupported file type"));
     callback(null, true);
   },
 });
@@ -258,6 +265,7 @@ async function storePrivatePdf(file, bookId) {
     pdfBuffer = Buffer.from(await new Response(source.stream).arrayBuffer());
   } else {
     pdfBuffer = fs.readFileSync(file.path);
+    try { fs.rmSync(file.path, { force: true }); } catch {}
     const version = crypto.createHash("sha256").update(pdfBuffer).digest("hex").slice(0, 16);
     localPdfPath = path.join(PDF_DIR, `${bookId}-${version}.pdf`);
     fs.writeFileSync(localPdfPath, pdfBuffer);
@@ -512,6 +520,7 @@ app.post("/api/blob-upload", asyncRoute(async (req, res) => {
       const allowedContentTypes = Object.keys(mediaTypes).filter((type) => (
         clientPayload === "cover" ? type.startsWith("image/") : clientPayload === "audio" ? type.startsWith("audio/") : type === "application/pdf"
       ));
+      if (clientPayload === "pdf") allowedContentTypes.push("application/octet-stream");
       return {
         allowedContentTypes,
         maximumSizeInBytes: clientPayload === "cover" ? 10 * 1024 * 1024 : clientPayload === "audio" ? 20 * 1024 * 1024 : MAX_PDF_SIZE,
